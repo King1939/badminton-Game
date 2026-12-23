@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BWF AI 单打羽毛球 · 3D 离线回放器</title>
+  <link rel="stylesheet" href="./css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://esm.sh/three@0.170.0",
+        "three/addons/": "https://esm.sh/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="viewport" aria-label="3D Badminton Arena"></div>
+
+  <!-- Drag & Drop Overlay -->
+  <div id="drop-overlay">
+    <div class="drop-box">
+      <div class="drop-title">松开加载回放 JSON</div>
+      <div class="drop-sub">支持符合 contracts/replay.schema.json 的 60Hz 离线回放文件</div>
+    </div>
+  </div>
+
+  <!-- Initial Loader Status -->
+  <div id="loader-status" class="loader-pill hidden">正在初始化 3D 球馆...</div>
+
+  <!-- Top Broadcast Scoreboard -->
+  <header id="scoreboard">
+    <div class="sb-meta">
+      <span id="match-title" class="sb-title">BWF AI ARENA</span>
+      <span id="match-meta-badge" class="sb-badge">Bo1 · Seed --</span>
+    </div>
+    <div class="sb-board">
+      <div class="sb-row sb-p0">
+        <span class="sb-color-bar"></span>
+        <span id="p0-name" class="sb-name">Player 0</span>
+        <span id="p0-serve-dot" class="sb-serve-dot" title="发球权"></span>
+        <span id="p0-games" class="sb-games">0</span>
+        <span id="p0-points" class="sb-points">0</span>
+      </div>
+      <div class="sb-divider"></div>
+      <div class="sb-row sb-p1">
+        <span class="sb-color-bar"></span>
+        <span id="p1-name" class="sb-name">Player 1</span>
+        <span id="p1-serve-dot" class="sb-serve-dot" title="发球权"></span>
+        <span id="p1-games" class="sb-games">0</span>
+        <span id="p1-points" class="sb-points">0</span>
+      </div>
+      <div id="game-label" class="sb-game-chip">G1</div>
+    </div>
+  </header>
+
+  <!-- Right Top Action & Speed Telemetry -->
+  <div id="top-right-hud">
+    <button id="btn-toggle-drawer" class="hud-action-btn" title="打开回放列表与新建对局">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M12 5v14M5 12h14"/>
+      </svg>
+      <span>对局 / 回放</span>
+    </button>
+
+    <div class="telemetry-card">
+      <div class="speed-row">
+        <span id="speed-val" class="speed-value">0</span>
+        <span class="speed-unit">KM/H</span>
+      </div>
+      <div id="speed-peak" class="speed-peak">峰值 0 km/h</div>
+      <div class="shot-row">
+        <span id="shot-pill" class="shot-pill hidden">--</span>
+        <span id="mishit-badge" class="mishit-badge hidden">MISHIT</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Player Stamina Side Cards -->
+  <aside id="stamina-panel">
+    <div class="stam-card stam-p0">
+      <div class="stam-head">
+        <span class="stam-dot"></span>
+        <span class="stam-label">P0 体力</span>
+        <span id="p0-state-badge" class="state-chip">准备</span>
+        <span id="p0-stamina-val" class="stam-val">100</span>
+      </div>
+      <div class="stam-track"><div id="p0-stamina-bar" class="stam-fill"></div></div>
+    </div>
+    <div class="stam-card stam-p1">
+      <div class="stam-head">
+        <span class="stam-dot"></span>
+        <span class="stam-label">P1 体力</span>
+        <span id="p1-state-badge" class="state-chip">准备</span>
+        <span id="p1-stamina-val" class="stam-val">100</span>
+      </div>
+      <div class="stam-track"><div id="p1-stamina-bar" class="stam-fill"></div></div>
+    </div>
+  </aside>
+
+  <!-- Transient Point / Game / Match Banner -->
+  <div id="event-toast">
+    <div id="event-toast-title" class="toast-title"></div>
+    <div id="event-toast-sub" class="toast-sub"></div>
+  </div>
+
+  <!-- Bottom Playback Transport Bar -->
+  <footer id="transport-bar">
+    <div class="timeline-wrap">
+      <div id="timeline-track" class="timeline-track">
+        <div id="timeline-progress" class="timeline-progress"></div>
+        <div id="timeline-markers" class="timeline-markers"></div>
+        <div id="timeline-thumb" class="timeline-thumb"></div>
+        <div id="timeline-tooltip" class="timeline-tooltip hidden"></div>
+      </div>
+    </div>
+
+    <div class="controls-row">
+      <div class="ctrl-group">
+        <button id="btn-restart" class="icon-btn" title="重播">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
+          </svg>
+        </button>
+        <button id="btn-prev" class="icon-btn" title="上一帧 (Shift+←)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+            <path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/>
+          </svg>
+        </button>
+        <button id="btn-play" class="play-btn" title="播放/暂停 (Space)">
+          <svg id="icon-play" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" class="hidden">
+            <path d="M8 5v14l11-7z"/>
+          </svg>
+          <svg id="icon-pause" viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+            <path d="M6 5h4v14H6zm8 0h4v14h-4z"/>
+          </svg>
+        </button>
+        <button id="btn-next" class="icon-btn" title="下一帧 (Shift+→)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+            <path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/>
+          </svg>
+        </button>
+        <div class="time-readout">
+          <span id="time-current">0:00.00</span>
+          <span class="time-sep">/</span>
+          <span id="time-total">0:00.00</span>
+          <span id="frame-info" class="frame-chip">#0/0</span>
+        </div>
+      </div>
+
+      <div class="ctrl-group speed-group" aria-label="倍速">
+        <button class="speed-btn" data-speed="0.25">0.25x</button>
+        <button class="speed-btn" data-speed="0.5">0.5x</button>
+        <button class="speed-btn active" data-speed="1">1x</button>
+        <button class="speed-btn" data-speed="2">2x</button>
+        <button class="speed-btn" data-speed="4">4x</button>
+      </div>
+
+      <div class="ctrl-group cam-group" aria-label="机位">
+        <button class="cam-btn active" data-cam="broadcast" title="快捷键 1">后场转播</button>
+        <button class="cam-btn" data-cam="side" title="快捷键 2">侧边战术</button>
+        <button class="cam-btn" data-cam="follow" title="快捷键 3">羽球追踪</button>
+        <button class="cam-btn" data-cam="free" title="快捷键 4">自由视角</button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Collapsible Side Drawer: New Match & Replay Browser -->
+  <aside id="side-drawer">
+    <div class="drawer-header">
+      <h2>对局控制台</h2>
+      <button id="btn-close-drawer" class="icon-btn" title="关闭">✕</button>
+    </div>
+
+    <section class="drawer-section">
+      <div class="section-head">
+        <h3>历史回放</h3>
+        <button id="btn-refresh-lists" class="mini-btn">刷新</button>
+      </div>
+      <div class="field-row">
+        <select id="replay-select" class="input-ctrl">
+          <option value="">正在读取...</option>
+        </select>
+        <button id="btn-load-replay" class="secondary-btn">加载</button>
+      </div>
+      <label class="upload-btn">
+        导入本地回放 JSON（也可直接拖入画面）
+        <input id="file-replay-input" type="file" accept=".json,application/json" hidden />
+      </label>
+    </section>
+
+    <section class="drawer-section">
+      <h3>新建 AI 对局</h3>
+      <div class="field-group">
+        <label class="field-label p0-tag">Player 0（青蓝方 · 初始 +Z）</label>
+        <select id="p0-bot-select" class="input-ctrl"></select>
+        <label class="mini-upload">
+          上传本地 .py 策略覆盖
+          <input id="p0-file-input" type="file" accept=".py" hidden />
+        </label>
+        <div id="p0-file-name" class="file-hint">未上传本地文件（使用下拉策略）</div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label p1-tag">Player 1（绯红方 · 初始 -Z）</label>
+        <select id="p1-bot-select" class="input-ctrl"></select>
+        <label class="mini-upload">
+          上传本地 .py 策略覆盖
+          <input id="p1-file-input" type="file" accept=".py" hidden />
+        </label>
+        <div id="p1-file-name" class="file-hint">未上传本地文件（使用下拉策略）</div>
+      </div>
+
+      <div class="field-grid-2">
+        <div>
+          <label class="field-label">随机种子 Seed</label>
+          <div class="field-row">
+            <input id="input-seed" type="number" class="input-ctrl" value="42" />
+            <button id="btn-rand-seed" class="mini-btn" title="随机种子">随机</button>
+          </div>
+        </div>
+        <div>
+          <label class="field-label">赛制</label>
+          <select id="select-best-of" class="input-ctrl">
+            <option value="1" selected>Bo1（一局）</option>
+            <option value="3">Bo3（三局两胜）</option>
+          </select>
+        </div>
+      </div>
+
+      <button id="btn-run-match" class="primary-btn">开始模拟并播放</button>
+      <div id="match-status" class="status-text status-info">提示：离线静态打开时将自动加载 mock_replay.json。</div>
+    </section>
+
+    <section class="drawer-section shortcuts-section">
+      <h3>快捷键与图例</h3>
+      <div class="legend-grid">
+        <span><i class="leg-dot leg-serve"></i>发球</span>
+        <span><i class="leg-dot leg-hit"></i>击球</span>
+        <span><i class="leg-dot leg-mishit"></i>失误击球</span>
+        <span><i class="leg-dot leg-point"></i>得分死球</span>
+      </div>
+      <div class="shortcut-list">
+        <div><kbd>Space</kbd> 播放/暂停</div>
+        <div><kbd>←</kbd>/<kbd>→</kbd> ±10 帧（+Shift ±1）</div>
+        <div><kbd>1</kbd>–<kbd>4</kbd> 切换视角</div>
+        <div><kbd>[</kbd>/<kbd>]</kbd> 减速/加速</div>
+      </div>
+    </section>
+  </aside>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
