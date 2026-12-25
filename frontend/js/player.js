@@ -38,10 +38,35 @@ function createJerseyNumberTexture(numberText, bgHex, accentHex) {
 }
 
 /**
- * Helper to create a rounded capsule limb aligned downward from origin (length along -Y).
+ * Generates a soft radial-gradient contact shadow disc for the player's feet.
+ */
+let sharedPlayerShadowTex = null;
+function getPlayerShadowTexture() {
+  if (sharedPlayerShadowTex) return sharedPlayerShadowTex;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const cx = size / 2;
+  const grad = ctx.createRadialGradient(cx, cx, 8, cx, cx, cx);
+  grad.addColorStop(0.0, 'rgba(18, 42, 36, 0.58)');
+  grad.addColorStop(0.55, 'rgba(18, 42, 36, 0.30)');
+  grad.addColorStop(1.0, 'rgba(18, 42, 36, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  sharedPlayerShadowTex = new THREE.CanvasTexture(canvas);
+  sharedPlayerShadowTex.colorSpace = THREE.SRGBColorSpace;
+  return sharedPlayerShadowTex;
+}
+
+/**
+ * Helper to create a smooth stylized capsule limb aligned downward from origin (length along -Y).
  */
 function createLimb(radiusTop, radiusBot, length, material) {
-  const geo = new THREE.CylinderGeometry(radiusTop, radiusBot, length, 12);
+  const r = (radiusTop + radiusBot) * 0.5;
+  const segLen = Math.max(0.02, length - r * 2);
+  const geo = new THREE.CapsuleGeometry(r, segLen, 6, 12);
   const mesh = new THREE.Mesh(geo, material);
   mesh.position.y = -length / 2;
   mesh.castShadow = true;
@@ -145,53 +170,44 @@ export function createPlayer(playerId, scene) {
     roughness: 0.52,
   });
   const accentMat = new THREE.MeshStandardMaterial({
-    color: colors.accent,
-    roughness: 0.45,
+    color: colors.trim || 0xffffff,
+    roughness: 0.48,
+  });
+  const teamAccentMat = new THREE.MeshStandardMaterial({
+    color: colors.primary,
+    roughness: 0.52,
   });
   const sockMat = new THREE.MeshStandardMaterial({
-    color: 0xf1f5f9,
-    roughness: 0.75,
+    color: 0xf8fafc,
+    roughness: 0.72,
   });
 
   // Back number panel texture
   const numTex = createJerseyNumberTexture(
     colors.number,
-    `#${colors.primary.toString(16).padStart(6, '0')}`,
-    `#${colors.accent.toString(16).padStart(6, '0')}`
+    colors.hex || `#${colors.primary.toString(16).padStart(6, '0')}`,
+    '#ffffff'
   );
   const backPanelMat = new THREE.MeshStandardMaterial({
     map: numTex,
     roughness: 0.6,
   });
 
-  // Ground indicator ring & contact shadow (stays on Y = 0.008 even during jump smash)
+  // Soft radial-gradient contact shadow (stays on Y = 0.007 even during jump smash)
   const floorGroup = new THREE.Group();
   const shadowMesh = new THREE.Mesh(
-    new THREE.CircleGeometry(0.42, 24),
+    new THREE.PlaneGeometry(0.96, 0.96),
     new THREE.MeshBasicMaterial({
-      color: 0x022c22,
+      map: getPlayerShadowTexture(),
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.72,
       depthWrite: false,
     })
   );
   shadowMesh.rotation.x = -Math.PI / 2;
-  shadowMesh.position.y = 0.006;
+  shadowMesh.position.y = 0.007;
+  shadowMesh.renderOrder = 1;
   floorGroup.add(shadowMesh);
-
-  const ringMesh = new THREE.Mesh(
-    new THREE.RingGeometry(0.44, 0.50, 32),
-    new THREE.MeshBasicMaterial({
-      color: colors.accent,
-      transparent: true,
-      opacity: 0.55,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    })
-  );
-  ringMesh.rotation.x = -Math.PI / 2;
-  ringMesh.position.y = 0.009;
-  floorGroup.add(ringMesh);
   scene.add(floorGroup);
 
   // Pelvis anchor (standing hip height ~0.90m)
@@ -199,7 +215,8 @@ export function createPlayer(playerId, scene) {
   pelvis.position.set(0, 0.90, 0);
   root.add(pelvis);
 
-  const hipsMesh = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.16, 0.21), shortsMat);
+  const hipsMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.08, 6, 14), shortsMat);
+  hipsMesh.scale.set(1.12, 0.82, 0.80);
   hipsMesh.castShadow = true;
   hipsMesh.receiveShadow = true;
   pelvis.add(hipsMesh);
@@ -209,28 +226,29 @@ export function createPlayer(playerId, scene) {
   torsoPivot.position.set(0, 0.07, 0);
   pelvis.add(torsoPivot);
 
-  const chestMesh = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.44, 0.22), jerseyMat);
+  const chestMesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.165, 0.24, 8, 16), jerseyMat);
+  chestMesh.scale.set(1.06, 1.0, 0.74);
   chestMesh.position.y = 0.23;
   chestMesh.castShadow = true;
   chestMesh.receiveShadow = true;
   torsoPivot.add(chestMesh);
 
-  // Sport side stripes
+  // Crisp white sport side stripes
   for (const s of [-1, 1]) {
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.42, 0.18), accentMat);
-    stripe.position.set(s * 0.175, 0.23, 0);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.30, 0.06), accentMat);
+    stripe.position.set(s * 0.168, 0.23, 0);
     torsoPivot.add(stripe);
   }
 
-  // Collar trim
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.016, 8, 18), shortsMat);
+  // Crisp white collar trim
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.016, 8, 18), accentMat);
   collar.rotation.x = Math.PI / 2;
   collar.position.set(0, 0.455, 0.01);
   torsoPivot.add(collar);
 
   // Back jersey number plane (local -Z is the player's back)
-  const backPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.24), backPanelMat);
-  backPlane.position.set(0, 0.26, -0.112);
+  const backPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.22), backPanelMat);
+  backPlane.position.set(0, 0.26, -0.124);
   backPlane.rotation.y = Math.PI;
   torsoPivot.add(backPlane);
 
@@ -260,7 +278,7 @@ export function createPlayer(playerId, scene) {
   headPivot.add(hairMesh);
 
   // Team headband
-  const headband = new THREE.Mesh(new THREE.TorusGeometry(0.114, 0.014, 8, 20), accentMat);
+  const headband = new THREE.Mesh(new THREE.TorusGeometry(0.114, 0.014, 8, 20), teamAccentMat);
   headband.rotation.x = Math.PI / 2 - 0.1;
   headband.position.set(0, 0.20, 0.0);
   headPivot.add(headband);
@@ -317,7 +335,7 @@ export function createPlayer(playerId, scene) {
   const racketHolder = new THREE.Group();
   racketHolder.position.set(0, -0.022, 0.012);
   racketHolder.rotation.set(Math.PI * 0.42, 0, 0); // Natural forehand shake-hands grip angle
-  const racket = createRacket(colors.accent);
+  const racket = createRacket(colors.primary);
   // Shift handle so palm grasps the middle of the PU overgrip (butt cap extends slightly below fist)
   racket.position.set(0, -0.058, 0);
   racketHolder.add(racket);
@@ -1272,22 +1290,12 @@ export function createPlayer(playerId, scene) {
       root.position.z = pState.z;
       root.rotation.y = pState.yaw;
 
-      // Floor indicator tracks player ground projection
+      // Floor contact shadow tracks player ground projection
       floorGroup.position.set(pState.x, 0, pState.z);
       const isStaminaLow = pState.stamina < 30;
       const inRecoveryStun = pState.state === 3 || (swing && swing.phase === 'post' && swing.poseProg >= 0.63 && swing.poseProg <= 0.88);
       const backendSwing = pState.state === 2 || pState.state === 3;
       const isSwinging = Boolean(swing) || backendSwing;
-      ringMesh.material.opacity = inRecoveryStun
-        ? 0.72 + 0.18 * Math.sin(timeSec * 16)
-        : isSwinging
-          ? 0.92
-          : isStaminaLow
-            ? 0.45 + 0.35 * Math.sin(timeSec * 10)
-            : 0.46;
-      ringMesh.material.color.setHex(
-        inRecoveryStun ? 0xfb923c : isStaminaLow ? 0xf59e0b : isSwinging ? 0xfef08a : colors.accent
-      );
 
       // =========================================================================
       // LOCOMOTION & ATHLETIC FOOTWORK (Split-Step / Forward / Side-Shuffle / Backpedal / Brake)
@@ -1687,7 +1695,7 @@ export function createPlayer(playerId, scene) {
       // Shrink contact shadow when jumping
       const shScale = Math.max(0.65, 1 - jumpY * 0.55);
       shadowMesh.scale.set(shScale, shScale, 1);
-      shadowMesh.material.opacity = Math.max(0.18, 0.44 - jumpY * 0.35);
+      shadowMesh.material.opacity = Math.max(0.22, 0.72 - jumpY * 0.75);
     },
   };
 }

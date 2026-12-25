@@ -217,3 +217,128 @@ def test_parabolic_net_collision() -> None:
     # Same height 1.535 near net post (|x|=2.8, y_net~=1.546) => clips net!
     crossed3, hit_net3, _ = _check_net_cross((2.8, 1.535, 0.2), (2.8, 1.535, -0.2))
     assert crossed3 and hit_net3
+
+
+def _simulate_with_apex(
+    pos0: tuple[float, float, float],
+    vel0: tuple[float, float, float],
+    max_steps: int = 1200,
+) -> tuple[tuple[float, float], float]:
+    """Simulate 3D flight and return ((landing_x, landing_z), peak_height)."""
+    pos, vel = pos0, vel0
+    peak = pos0[1]
+    for _ in range(max_steps):
+        nxt_pos, nxt_vel = _rk4_step_shuttle(pos, vel, DT)
+        if nxt_pos[1] > peak:
+            peak = nxt_pos[1]
+        if nxt_pos[1] <= 0.0:
+            frac = pos[1] / (pos[1] - nxt_pos[1]) if pos[1] > nxt_pos[1] else 0.0
+            lx = pos[0] + frac * (nxt_pos[0] - pos[0])
+            lz = pos[2] + frac * (nxt_pos[2] - pos[2])
+            return (lx, lz), peak
+        pos, vel = nxt_pos, nxt_vel
+    return (pos[0], pos[2]), peak
+
+
+def test_simulate_landing_dist_reports_peak_height() -> None:
+    """2D 飞行仿真同时返回落点、过网高度和实际最高点。"""
+    d_land, y_cross, peak_y = physics.simulate_landing_dist(
+        2.0, 20.0, math.radians(30.0), d_net=4.0
+    )
+    assert d_land > 4.0
+    assert y_cross is not None and y_cross > 1.524
+    assert peak_y >= y_cross and peak_y > 2.0
+
+
+@pytest.mark.parametrize("target_apex", [3.5, 3.8, 4.2])
+def test_clear_target_apex_hits_requested_peak_and_lands_on_target(target_apex: float) -> None:
+    """CLEAR + target_apex_m：实际峰值接近目标、落点在容差内且安全过网。"""
+    origin = (0.5, 2.0, 5.2)
+    target_x, target_z = -1.8, -5.8
+    sol = physics.solve_shot_velocity(
+        start_pos=origin,
+        target_x=target_x,
+        target_z=target_z,
+        shot_type=ShotType.CLEAR,
+        stamina=100.0,
+        rng=None,
+        noise_enabled=False,
+        target_apex_m=target_apex,
+    )
+    assert sol.target_apex_m == pytest.approx(target_apex)
+    assert sol.apex_y == pytest.approx(target_apex, abs=0.12)
+
+    landing, peak = _simulate_with_apex(origin, (sol.vx, sol.vy, sol.vz))
+    assert peak == pytest.approx(target_apex, abs=0.12)
+    assert math.hypot(landing[0] - target_x, landing[1] - target_z) < 0.15
+
+    _, hit_net, net_y, net_x = _simulate_to_landing(origin, (sol.vx, sol.vy, sol.vz))
+    assert not hit_net and net_y is not None and net_x is not None
+    assert net_y > _expected_net_y(net_x) + 0.4
+
+
+def test_clear_target_apex_is_between_drive_and_default_clear() -> None:
+    """3.8m 中高球明显低于默认 CLEAR、高于平抽 DRIVE。"""
+    origin = (0.5, 2.0, 5.2)
+    target_x, target_z = -1.8, -5.8
+    mid = physics.solve_shot_velocity(
+        origin, target_x, target_z, ShotType.CLEAR, 100.0, rng=None, noise_enabled=False,
+        target_apex_m=3.8,
+    )
+    default = physics.solve_shot_velocity(
+        origin, target_x, target_z, ShotType.CLEAR, 100.0, rng=None, noise_enabled=False,
+    )
+    drive = physics.solve_shot_velocity(
+        origin, target_x, target_z, ShotType.DRIVE, 100.0, rng=None, noise_enabled=False,
+    )
+    mid_peak = _simulate_with_apex(origin, (mid.vx, mid.vy, mid.vz))[1]
+    default_peak = _simulate_with_apex(origin, (default.vx, default.vy, default.vz))[1]
+    drive_peak = _simulate_with_apex(origin, (drive.vx, drive.vy, drive.vz))[1]
+
+    assert default.angle_deg == pytest.approx(45.0)
+    assert mid.angle_deg < default.angle_deg
+    assert default_peak - mid_peak > 1.5
+    assert mid_peak - drive_peak > 1.0
+
+
+def test_clear_without_target_apex_keeps_legacy_behavior() -> None:
+    """未传 target_apex_m（或显式 None）时默认 CLEAR 求解结果逐位不变。"""
+    origin = (0.5, 2.0, 5.2)
+    base = physics.solve_shot_velocity(
+        origin, -1.8, -5.8, ShotType.CLEAR, 100.0, rng=None, noise_enabled=False,
+    )
+    explicit_none = physics.solve_shot_velocity(
+        origin, -1.8, -5.8, ShotType.CLEAR, 100.0, rng=None, noise_enabled=False,
+        target_apex_m=None,
+    )
+    assert base.target_apex_m is None
+    assert base.angle_deg == pytest.approx(45.0)
+    assert base.apex_y is not None and base.apex_y > 5.0
+    assert explicit_none.vx == base.vx
+    assert explicit_none.vy == base.vy
+    assert explicit_none.vz == base.vz
+    assert explicit_none.apex_y == base.apex_y
+
+
+def test_target_apex_is_ignored_for_clearance_mode_shots() -> None:
+    """目标峰值仅作用于固定仰角球种；DRIVE 等 clearance 球种不受影响。"""
+    origin = (0.5, 2.0, 5.2)
+    plain = physics.solve_shot_velocity(
+        origin, -1.8, -5.8, ShotType.DRIVE, 100.0, rng=None, noise_enabled=False,
+    )
+    with_apex = physics.solve_shot_velocity(
+        origin, -1.8, -5.8, ShotType.DRIVE, 100.0, rng=None, noise_enabled=False,
+        target_apex_m=3.8,
+    )
+    assert with_apex.target_apex_m is None
+    assert (with_apex.vx, with_apex.vy, with_apex.vz) == (plain.vx, plain.vy, plain.vz)
+
+
+def test_solve_shot_velocity_rejects_invalid_target_apex() -> None:
+    origin = (0.5, 2.0, 5.2)
+    for bad in (math.nan, math.inf, -math.inf, 0.0, -1.0):
+        with pytest.raises(ValueError):
+            physics.solve_shot_velocity(
+                origin, -1.8, -5.8, ShotType.CLEAR, 100.0, rng=None, noise_enabled=False,
+                target_apex_m=bad,
+            )

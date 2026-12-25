@@ -1,8 +1,8 @@
 import * as THREE from 'three';
-import { COURT, netTopY, TEAM_COLORS } from './constants.js';
+import { ANIME_GYM_PALETTE, COURT, netTopY, TEAM_COLORS } from './constants.js';
 
 /**
- * Deterministic PRNG for procedural textures so arena looks consistent every load.
+ * Deterministic PRNG so procedural wood/court/net textures stay identical across reloads.
  */
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -15,10 +15,18 @@ function mulberry32(seed) {
   };
 }
 
-/** Generate wood plank color, bump, and roughness CanvasTextures */
-function createWoodTextures() {
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+/**
+ * 1. Procedural Warm Honey Oak Gymnasium Floor (#D79E63 ~ #C28247)
+ * Includes plank seams, subtle board-to-board color shift, wood grain fibers,
+ * and a low-roughness map for soft anime gymnasium specular sheen.
+ */
+function createHoneyOakTextures() {
   const size = 1024;
-  const rng = mulberry32(101);
+  const rng = mulberry32(404);
 
   const colorCanvas = document.createElement('canvas');
   colorCanvas.width = size;
@@ -35,46 +43,58 @@ function createWoodTextures() {
   roughCanvas.height = size;
   const rCtx = roughCanvas.getContext('2d');
 
-  const plankRows = 16;
+  // Warm honey oak endpoints: #D79E63 (215, 158, 99) -> #C28247 (194, 130, 71)
+  const cLight = [215, 158, 99];
+  const cDark = [194, 130, 71];
+
+  const plankRows = 18;
   const plankH = size / plankRows;
 
   for (let row = 0; row < plankRows; row++) {
     const y = row * plankH;
-    const cols = 3 + Math.floor(rng() * 2);
-    const offset = rng() * (size / cols);
+    const cols = 3 + (row % 2);
+    const w = size / cols;
+    const offset = ((row * 0.37) % 1) * w;
+
     for (let col = -1; col <= cols; col++) {
-      const w = size / cols;
       const x = col * w + offset;
-      const shade = 0.88 + rng() * 0.24;
-      const r = Math.round(145 * shade);
-      const g = Math.round(104 * shade);
-      const b = Math.round(68 * shade);
+      const mix = rng();
+      const warmJitter = (rng() - 0.5) * 10;
+      const r = Math.round(lerp(cDark[0], cLight[0], mix) + warmJitter * 0.6);
+      const g = Math.round(lerp(cDark[1], cLight[1], mix) + warmJitter * 0.45);
+      const b = Math.round(lerp(cDark[2], cLight[2], mix) + warmJitter * 0.3);
+
       ctx.fillStyle = `rgb(${r},${g},${b})`;
       ctx.fillRect(x, y, w, plankH);
 
-      const rv = Math.round(115 + rng() * 38);
+      // Low roughness (~0.26 - 0.42 -> 66 - 108) for soft gym varnish highlight
+      const rv = Math.round(68 + rng() * 38);
       rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
       rCtx.fillRect(x, y, w, plankH);
 
-      bCtx.fillStyle = `rgb(140,140,140)`;
+      bCtx.fillStyle = 'rgb(142,142,142)';
       bCtx.fillRect(x, y, w, plankH);
 
-      // Subtle wood grain fibers
-      for (let gIdx = 0; gIdx < 16; gIdx++) {
-        const gy = y + rng() * plankH;
-        const alpha = 0.04 + rng() * 0.08;
-        ctx.strokeStyle = rng() > 0.45 ? `rgba(75,46,24,${alpha})` : `rgba(215,172,126,${alpha * 0.7})`;
-        ctx.lineWidth = 0.8 + rng() * 1.4;
+      // Delicate anime-clean oak grain lines
+      const fiberCount = 11;
+      for (let f = 0; f < fiberCount; f++) {
+        const gy = y + (f + 0.25 + rng() * 0.5) * (plankH / fiberCount);
+        const alpha = 0.045 + rng() * 0.065;
+        ctx.strokeStyle =
+          rng() > 0.4
+            ? `rgba(128, 76, 34, ${alpha})`
+            : `rgba(245, 212, 168, ${alpha * 0.75})`;
+        ctx.lineWidth = 0.7 + rng() * 1.1;
         ctx.beginPath();
         ctx.moveTo(x, gy);
         ctx.bezierCurveTo(
-          x + w * 0.33, gy + (rng() - 0.5) * 4,
-          x + w * 0.66, gy + (rng() - 0.5) * 4,
-          x + w, gy + (rng() - 0.5) * 3
+          x + w * 0.33, gy + (rng() - 0.5) * 3.2,
+          x + w * 0.66, gy + (rng() - 0.5) * 3.2,
+          x + w, gy + (rng() - 0.5) * 2.2
         );
         ctx.stroke();
 
-        bCtx.strokeStyle = `rgba(95,95,95,${alpha * 1.6})`;
+        bCtx.strokeStyle = `rgba(105, 105, 105, ${alpha * 1.5})`;
         bCtx.lineWidth = 0.7;
         bCtx.beginPath();
         bCtx.moveTo(x, gy);
@@ -82,16 +102,17 @@ function createWoodTextures() {
         bCtx.stroke();
       }
 
-      // Plank seams
-      ctx.strokeStyle = 'rgba(48, 30, 16, 0.48)';
-      ctx.lineWidth = 1.6;
+      // Crisp warm-brown plank bevel seams
+      ctx.strokeStyle = 'rgba(116, 68, 30, 0.38)';
+      ctx.lineWidth = 1.4;
       ctx.strokeRect(x, y, w, plankH);
 
-      bCtx.strokeStyle = 'rgb(40,40,40)';
-      bCtx.lineWidth = 2.0;
+      bCtx.strokeStyle = 'rgb(52,52,52)';
+      bCtx.lineWidth = 1.8;
       bCtx.strokeRect(x, y, w, plankH);
 
-      rCtx.strokeStyle = 'rgb(215,215,215)';
+      // Slightly rougher inside seams
+      rCtx.strokeStyle = 'rgb(185,185,185)';
       rCtx.lineWidth = 1.6;
       rCtx.strokeRect(x, y, w, plankH);
     }
@@ -105,16 +126,19 @@ function createWoodTextures() {
   for (const tex of [map, bumpMap, roughnessMap]) {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(6, 7);
+    tex.repeat.set(7, 8);
     tex.anisotropy = 8;
   }
+
   return { map, bumpMap, roughnessMap };
 }
 
-/** Generate BWF emerald PVC tournament court mat textures */
+/**
+ * 2. Procedural Bright Japanese Tournament Green Court Mat (#2F8F76)
+ */
 function createCourtMatTextures() {
   const size = 1024;
-  const rng = mulberry32(202);
+  const rng = mulberry32(208);
 
   const colorCanvas = document.createElement('canvas');
   colorCanvas.width = size;
@@ -131,53 +155,57 @@ function createCourtMatTextures() {
   roughCanvas.height = size;
   const rCtx = roughCanvas.getContext('2d');
 
-  // Rich BWF tournament emerald base
-  ctx.fillStyle = '#0d6e52';
+  // Base #2F8F76 = rgb(47, 143, 118)
+  ctx.fillStyle = ANIME_GYM_PALETTE.courtGreen;
   ctx.fillRect(0, 0, size, size);
 
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, size, size);
 
-  rCtx.fillStyle = '#b4b4b4';
+  rCtx.fillStyle = '#a8a8a8';
   rCtx.fillRect(0, 0, size, size);
 
-  // Subtle longitudinal roll seams
+  // Subtle longitudinal PVC roll bands (clean, bright, minimal contrast)
   const rolls = 4;
   for (let i = 0; i < rolls; i++) {
     const rx = (i / rolls) * size;
     const w = size / rolls;
-    const toneShift = (i % 2 === 0 ? 1 : -1) * 4;
-    ctx.fillStyle = `rgb(${13 + toneShift}, ${110 + toneShift}, ${82 + toneShift})`;
+    const delta = i % 2 === 0 ? 3 : -3;
+    ctx.fillStyle = `rgb(${47 + delta}, ${143 + delta}, ${118 + delta})`;
     ctx.fillRect(rx, 0, w, size);
 
-    ctx.strokeStyle = 'rgba(4, 38, 28, 0.25)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(20, 82, 66, 0.18)';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(rx, 0);
     ctx.lineTo(rx, size);
     ctx.stroke();
   }
 
-  // Micro-pebble grip texture
-  const imgColor = ctx.getImageData(0, 0, size, size);
-  const imgBump = bCtx.getImageData(0, 0, size, size);
-  const imgRough = rCtx.getImageData(0, 0, size, size);
-  const dC = imgColor.data;
-  const dB = imgBump.data;
-  const dR = imgRough.data;
+  // Fine anti-slip matte micro-grain
+  const imgC = ctx.getImageData(0, 0, size, size);
+  const imgB = bCtx.getImageData(0, 0, size, size);
+  const imgR = rCtx.getImageData(0, 0, size, size);
+  const dC = imgC.data;
+  const dB = imgB.data;
+  const dR = imgR.data;
+
   for (let i = 0; i < dC.length; i += 4) {
-    const n = (rng() - 0.5) * 16;
-    dC[i] = Math.max(0, Math.min(255, dC[i] + n * 0.4));
-    dC[i + 1] = Math.max(0, Math.min(255, dC[i + 1] + n * 0.7));
+    const n = (rng() - 0.5) * 10;
+    dC[i] = Math.max(0, Math.min(255, dC[i] + n * 0.45));
+    dC[i + 1] = Math.max(0, Math.min(255, dC[i + 1] + n * 0.65));
     dC[i + 2] = Math.max(0, Math.min(255, dC[i + 2] + n * 0.55));
-    const bv = Math.max(0, Math.min(255, 128 + n * 2.2));
+
+    const bv = Math.max(0, Math.min(255, 128 + n * 1.8));
     dB[i] = dB[i + 1] = dB[i + 2] = bv;
-    const rv = Math.max(0, Math.min(255, 178 + n * 1.6));
+
+    const rv = Math.max(0, Math.min(255, 168 + n * 1.4));
     dR[i] = dR[i + 1] = dR[i + 2] = rv;
   }
-  ctx.putImageData(imgColor, 0, 0);
-  bCtx.putImageData(imgBump, 0, 0);
-  rCtx.putImageData(imgRough, 0, 0);
+
+  ctx.putImageData(imgC, 0, 0);
+  bCtx.putImageData(imgB, 0, 0);
+  rCtx.putImageData(imgR, 0, 0);
 
   const map = new THREE.CanvasTexture(colorCanvas);
   const bumpMap = new THREE.CanvasTexture(bumpCanvas);
@@ -190,10 +218,61 @@ function createCourtMatTextures() {
     tex.repeat.set(2, 3);
     tex.anisotropy = 8;
   }
+
   return { map, bumpMap, roughnessMap };
 }
 
-/** Generate crisp woven cord mesh texture for the badminton net */
+/**
+ * 3. Procedural Vertical Wooden Wainscoting Texture (Japanese school/club gym wall panels)
+ */
+function createWainscotingTexture() {
+  const size = 512;
+  const rng = mulberry32(512);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  const slats = 16;
+  const slatW = size / slats;
+
+  for (let i = 0; i < slats; i++) {
+    const x = i * slatW;
+    const t = rng();
+    const r = Math.round(lerp(205, 224, t));
+    const g = Math.round(lerp(164, 185, t));
+    const b = Math.round(lerp(118, 138, t));
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(x, 0, slatW, size);
+
+    // Subtle vertical wood grain
+    for (let gIdx = 0; gIdx < 5; gIdx++) {
+      const gx = x + rng() * slatW;
+      ctx.strokeStyle = `rgba(140, 96, 52, ${0.04 + rng() * 0.05})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx + (rng() - 0.5) * 2, size);
+      ctx.stroke();
+    }
+
+    // Slat groove shadow
+    ctx.fillStyle = 'rgba(115, 76, 38, 0.28)';
+    ctx.fillRect(x, 0, 1.5, size);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(8, 1);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * 4. Procedural Fine Woven Badminton Net Texture (crisp dark cord mesh + alpha)
+ */
 function createNetTexture() {
   const w = 1024;
   const h = 256;
@@ -203,670 +282,758 @@ function createNetTexture() {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, w, h);
 
-  // Semi-transparent dark cord mesh grid
-  ctx.strokeStyle = 'rgba(20, 24, 30, 0.86)';
-  ctx.lineWidth = 2.6;
-  const step = 12;
-  for (let x = 0; x <= w; x += step) {
+  // Subtle dark translucent backing to keep mesh legible against bright walls
+  ctx.fillStyle = 'rgba(28, 40, 48, 0.08)';
+  ctx.fillRect(0, 0, w, h);
+
+  const cell = 14;
+  ctx.strokeStyle = 'rgba(38, 52, 62, 0.78)';
+  ctx.lineWidth = 1.65;
+
+  for (let x = 0; x <= w; x += cell) {
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, h);
     ctx.stroke();
   }
-  for (let y = 0; y <= h; y += step) {
+  for (let y = 0; y <= h; y += cell) {
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(w, y);
     ctx.stroke();
   }
 
-  // Slight bright highlights on horizontal warp strands
-  ctx.strokeStyle = 'rgba(235, 242, 248, 0.24)';
-  ctx.lineWidth = 1.0;
-  for (let y = 0; y <= h; y += step) {
-    ctx.beginPath();
-    ctx.moveTo(0, y + 1.2);
-    ctx.lineTo(w, y + 1.2);
-    ctx.stroke();
+  // Subtle white woven highlight on cord intersections
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+  for (let x = 0; x <= w; x += cell) {
+    for (let y = 0; y <= h; y += cell) {
+      ctx.fillRect(x - 0.8, y - 0.8, 1.6, 1.6);
+    }
   }
 
   const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(3.2, 1);
   tex.anisotropy = 8;
   return tex;
 }
 
-/** Generate crisp perimeter A-board sponsor banner texture */
-function createBannerTexture(label, accent = '#10b981', dark = '#0b1623') {
-  const w = 1024;
-  const h = 160;
+/**
+ * 5. Procedural Soft Volumetric Light Shaft Texture (feathered warm-white beam)
+ */
+function createLightShaftTexture() {
+  const w = 256;
+  const h = 512;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
 
-  const grad = ctx.createLinearGradient(0, 0, w, h);
-  grad.addColorStop(0, dark);
-  grad.addColorStop(0.5, '#112236');
-  grad.addColorStop(1, dark);
-  ctx.fillStyle = grad;
+  // Vertical fade: brightest near window (top), softly dissipates toward floor (bottom)
+  const vGrad = ctx.createLinearGradient(0, 0, 0, h);
+  vGrad.addColorStop(0.0, 'rgba(255, 248, 232, 0.0)');
+  vGrad.addColorStop(0.08, 'rgba(255, 248, 232, 0.65)');
+  vGrad.addColorStop(0.35, 'rgba(255, 246, 224, 0.42)');
+  vGrad.addColorStop(0.75, 'rgba(255, 244, 218, 0.14)');
+  vGrad.addColorStop(1.0, 'rgba(255, 244, 218, 0.0)');
+
+  ctx.fillStyle = vGrad;
   ctx.fillRect(0, 0, w, h);
 
-  // Diagonal sport stripes
-  ctx.fillStyle = accent;
-  ctx.globalAlpha = 0.85;
-  ctx.fillRect(0, 0, w, 10);
-  ctx.fillRect(0, h - 10, w, 10);
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(130, 0);
-  ctx.lineTo(75, h);
-  ctx.lineTo(0, h);
-  ctx.closePath();
-  ctx.fill();
-  ctx.globalAlpha = 1;
-
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = '800 54px "Inter", "Segoe UI", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, w / 2 + 24, h / 2 + 2);
+  // Horizontal Gaussian-like soft mask so beam edges never look polygonal
+  ctx.globalCompositeOperation = 'destination-in';
+  const hGrad = ctx.createLinearGradient(0, 0, w, 0);
+  hGrad.addColorStop(0.0, 'rgba(0,0,0,0.0)');
+  hGrad.addColorStop(0.18, 'rgba(0,0,0,0.55)');
+  hGrad.addColorStop(0.5, 'rgba(0,0,0,1.0)');
+  hGrad.addColorStop(0.82, 'rgba(0,0,0,0.55)');
+  hGrad.addColorStop(1.0, 'rgba(0,0,0,0.0)');
+  ctx.fillStyle = hGrad;
+  ctx.fillRect(0, 0, w, h);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
   return tex;
 }
 
-/** Create dynamic arena LED scoreboard texture */
-function createArenaScoreboard() {
+/**
+ * 6. Procedural Sunlit Window Sky Gradient Texture
+ */
+function createWindowSkyTexture() {
+  const w = 256;
+  const h = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 384;
+  canvas.width = w;
+  canvas.height = h;
   const ctx = canvas.getContext('2d');
+
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, '#CBE6FF');
+  grad.addColorStop(0.45, '#EAF5FF');
+  grad.addColorStop(0.82, '#FFF8E8');
+  grad.addColorStop(1.0, '#FFF1D2');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-
-  const update = (p0Name, p1Name, score, games, server = 0, lastSpeedKmh = 0) => {
-    ctx.fillStyle = '#070e18';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    // Subtle header band
-    ctx.fillStyle = '#0d6e52';
-    ctx.fillRect(0, 0, canvas.width, 66);
-    ctx.fillStyle = '#f1f5f9';
-    ctx.font = '700 28px "Inter", "Segoe UI", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('BWF SINGLES AI ARENA  ·  LIVE REPLAY', canvas.width / 2, 34);
-
-    // Divider
-    ctx.strokeStyle = 'rgba(148,163,184,0.28)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(40, 212);
-    ctx.lineTo(984, 212);
-    ctx.stroke();
-
-    const drawRow = (y, name, pt, gm, colorHex, isServing) => {
-      ctx.fillStyle = colorHex;
-      ctx.fillRect(42, y - 34, 14, 68);
-
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '700 44px "Inter", "Segoe UI", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(name || 'BOT').slice(0, 16), 80, y);
-
-      if (isServing) {
-        ctx.fillStyle = '#facc15';
-        ctx.beginPath();
-        ctx.arc(650, y, 12, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Games box
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(695, y - 42, 100, 84);
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '700 48px "Inter", "Segoe UI", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(String(gm), 745, y + 2);
-
-      // Points box
-      ctx.fillStyle = '#0f273c';
-      ctx.fillRect(820, y - 48, 160, 96);
-      ctx.fillStyle = '#38f2ad';
-      ctx.font = '800 68px "Inter", "Segoe UI", sans-serif';
-      ctx.fillText(String(pt), 900, y + 3);
-    };
-
-    drawRow(140, p0Name, score[0], games[0], TEAM_COLORS[0].hex, server === 0);
-    drawRow(285, p1Name, score[1], games[1], TEAM_COLORS[1].hex, server === 1);
-
-    if (lastSpeedKmh > 1) {
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = '600 22px "Inter", "Segoe UI", sans-serif';
-      ctx.textAlign = 'right';
-      ctx.fillText(`${Math.round(lastSpeedKmh)} KM/H`, 984, 34);
-    }
-
-    tex.needsUpdate = true;
-  };
-
-  update('PLAYER 0', 'PLAYER 1', [0, 0], [0, 0], 0, 0);
-  return { texture: tex, update };
+  return tex;
 }
 
 /**
- * Adds a 0.04m wide flat white BWF line mesh on the court surface (slightly above mat to prevent z-fighting).
+ * Helper to create a razor-sharp white court line at y = 0.005 (prevents Z-fighting).
  */
-function createLineMesh(x1, z1, x2, z2, mat, y = 0.004) {
+function createLineMesh(x1, z1, x2, z2, material) {
   const dx = x2 - x1;
   const dz = z2 - z1;
   const len = Math.hypot(dx, dz);
-  const w = COURT.LINE_WIDTH;
-  const geom = new THREE.PlaneGeometry(len, w);
-  const mesh = new THREE.Mesh(geom, mat);
+  const geom = new THREE.PlaneGeometry(len, COURT.LINE_WIDTH);
+  const mesh = new THREE.Mesh(geom, material);
   mesh.rotation.x = -Math.PI / 2;
   mesh.rotation.z = -Math.atan2(dz, dx);
-  mesh.position.set((x1 + x2) / 2, y, (z1 + z2) / 2);
+  mesh.position.set((x1 + x2) / 2, 0.005, (z1 + z2) / 2);
   mesh.receiveShadow = true;
   return mesh;
 }
 
-/** Build the complete 3D parabolic BWF badminton net + steel posts + weighted bases */
+/**
+ * Builds the BWF parabolic net system with fine mesh texture, crisp white top tape, and posts.
+ */
 function createNetSystem() {
   const netGroup = new THREE.Group();
   netGroup.name = 'bwf_net_system';
 
-  const halfW = COURT.DOUBLES_HALF_WIDTH;
-  const segsX = 60;
-  const segsY = 12;
+  const halfW = COURT.DOUBLES_HALF_WIDTH; // 3.05m
+  const netH = COURT.NET_HEIGHT;          // 0.76m
+  const segsX = 48;
+  const segsY = 10;
 
-  // 1. Parabolic net cord mesh (exact SPEC curve)
+  // Parabolic mesh geometry following netTopY(x)
   const positions = [];
   const uvs = [];
   const indices = [];
-  for (let ix = 0; ix <= segsX; ix++) {
-    const u = ix / segsX;
-    const x = -halfW + u * halfW * 2;
-    const topY = netTopY(x);
-    const botY = topY - COURT.NET_HEIGHT;
-    for (let iy = 0; iy <= segsY; iy++) {
-      const v = iy / segsY;
-      const y = botY + v * (topY - botY);
+
+  for (let iy = 0; iy <= segsY; iy++) {
+    const v = iy / segsY;
+    for (let ix = 0; ix <= segsX; ix++) {
+      const u = ix / segsX;
+      const x = -halfW + u * halfW * 2;
+      const topY = netTopY(x);
+      const botY = topY - netH;
+      const y = botY + v * netH;
       positions.push(x, y, 0);
-      uvs.push(u * 3.0, v);
+      uvs.push(u, v);
     }
   }
-  for (let ix = 0; ix < segsX; ix++) {
-    for (let iy = 0; iy < segsY; iy++) {
-      const a = ix * (segsY + 1) + iy;
-      const b = (ix + 1) * (segsY + 1) + iy;
-      const c = (ix + 1) * (segsY + 1) + (iy + 1);
-      const d = ix * (segsY + 1) + (iy + 1);
-      indices.push(a, b, d, b, c, d);
+
+  for (let iy = 0; iy < segsY; iy++) {
+    for (let ix = 0; ix < segsX; ix++) {
+      const a = iy * (segsX + 1) + ix;
+      const b = a + 1;
+      const c = a + (segsX + 1);
+      const d = c + 1;
+      indices.push(a, b, d, a, d, c);
     }
   }
+
   const netGeom = new THREE.BufferGeometry();
   netGeom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   netGeom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   netGeom.setIndex(indices);
   netGeom.computeVertexNormals();
 
-  const netTex = createNetTexture();
   const netMat = new THREE.MeshStandardMaterial({
-    map: netTex,
+    map: createNetTexture(),
     transparent: true,
     opacity: 0.92,
-    alphaTest: 0.08,
+    roughness: 0.8,
+    metalness: 0.0,
     side: THREE.DoubleSide,
-    roughness: 0.85,
-    metalness: 0.05,
     depthWrite: false,
   });
   const netMesh = new THREE.Mesh(netGeom, netMat);
-  netMesh.castShadow = true;
-  netMesh.receiveShadow = true;
+  netMesh.renderOrder = 2;
   netGroup.add(netMesh);
 
-  // 2. White parabolic top tape (classic BWF canvas headband)
-  const tapeMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
-    roughness: 0.65,
-    metalness: 0.02,
-    side: THREE.DoubleSide,
-  });
-  const tapeH = 0.048;
-  // Build clean front + back + top cap tape mesh following exact parabola
-  const stripPositions = [];
-  const stripIndices = [];
+  const botCurvePts = [];
   for (let i = 0; i <= segsX; i++) {
     const x = -halfW + (i / segsX) * halfW * 2;
-    const topY = netTopY(x);
-    const bot = topY - tapeH;
-    // 4 verts per slice: frontBot, frontTop, backTop, backBot
-    stripPositions.push(x, bot, 0.008);
-    stripPositions.push(x, topY + 0.003, 0.008);
-    stripPositions.push(x, topY + 0.003, -0.008);
-    stripPositions.push(x, bot, -0.008);
+    const ty = netTopY(x);
+    botCurvePts.push(new THREE.Vector3(x, ty - netH, 0));
   }
-  for (let i = 0; i < segsX; i++) {
-    const o = i * 4;
-    const n = (i + 1) * 4;
-    // Front face
-    stripIndices.push(o, n, n + 1, o, n + 1, o + 1);
-    // Top face
-    stripIndices.push(o + 1, n + 1, n + 2, o + 1, n + 2, o + 2);
-    // Back face
-    stripIndices.push(o + 2, n + 2, n + 3, o + 2, n + 3, o + 3);
-  }
-  const tapeGeom = new THREE.BufferGeometry();
-  tapeGeom.setAttribute('position', new THREE.Float32BufferAttribute(stripPositions, 3));
-  tapeGeom.setIndex(stripIndices);
-  tapeGeom.computeVertexNormals();
-  const topTape = new THREE.Mesh(tapeGeom, tapeMat);
-  topTape.castShadow = true;
-  netGroup.add(topTape);
 
-  // Subtle bottom & side white trim cords
-  const botPts = [];
-  for (let i = 0; i <= 40; i++) {
-    const x = -halfW + (i / 40) * halfW * 2;
-    botPts.push(new THREE.Vector3(x, netTopY(x) - COURT.NET_HEIGHT, 0));
-  }
+  const tapeMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.42,
+    metalness: 0.02,
+  });
+
+  // Bottom hem cord
   const botCord = new THREE.Mesh(
-    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(botPts), 40, 0.008, 6, false),
-    tapeMat
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(botCurvePts), 32, 0.0055, 6, false),
+    new THREE.MeshStandardMaterial({ color: 0xdbe3e8, roughness: 0.65 })
   );
   netGroup.add(botCord);
 
-  // Side vertical white tapes at doubles sidelines
-  for (const s of [-1, 1]) {
-    const x = s * (halfW - 0.02);
-    const sideTape = new THREE.Mesh(
-      new THREE.BoxGeometry(0.04, COURT.NET_HEIGHT, 0.014),
-      tapeMat
-    );
-    sideTape.position.set(x, COURT.NET_POST_Y - COURT.NET_HEIGHT / 2, 0);
-    netGroup.add(sideTape);
-  }
-
-  // 3. Brushed metallic net posts at X = ±3.05, Y = 0..1.55, Z = 0
+  // Clean Japanese gym net posts (matte slate-green steel with weighted base)
   const postMat = new THREE.MeshStandardMaterial({
-    color: 0xd1d5db,
-    metalness: 0.85,
-    roughness: 0.25,
+    color: 0x344955,
+    roughness: 0.42,
+    metalness: 0.35,
   });
   const baseMat = new THREE.MeshStandardMaterial({
-    color: 0x1e293b,
-    metalness: 0.35,
-    roughness: 0.65,
+    color: 0x455a64,
+    roughness: 0.55,
+    metalness: 0.25,
   });
   const capMat = new THREE.MeshStandardMaterial({
-    color: 0x0f172a,
-    roughness: 0.45,
+    color: 0xf8fafc,
+    roughness: 0.4,
   });
 
-  for (const s of [-1, 1]) {
-    const postX = s * COURT.DOUBLES_HALF_WIDTH;
-
-    // Vertical shaft (exact height 1.55m)
-    const shaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.024, 0.026, COURT.NET_POST_Y, 18),
+  for (const side of [-1, 1]) {
+    const px = side * (halfW + 0.03);
+    const post = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.024, COURT.NET_POST_Y + 0.02, 14),
       postMat
     );
-    shaft.position.set(postX, COURT.NET_POST_Y / 2, 0);
-    shaft.castShadow = true;
-    shaft.receiveShadow = true;
-    netGroup.add(shaft);
+    post.position.set(px, (COURT.NET_POST_Y + 0.02) / 2, 0);
+    post.castShadow = true;
+    post.receiveShadow = true;
+    netGroup.add(post);
 
-    // Top pulley cap
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.03, 16), capMat);
-    cap.position.set(postX, COURT.NET_POST_Y + 0.006, 0);
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.03, 14), capMat);
+    cap.position.set(px, COURT.NET_POST_Y + 0.025, 0);
     netGroup.add(cap);
 
-    // Tension collar ring at bottom of net
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.04, 16), baseMat);
-    collar.position.set(postX, COURT.NET_POST_Y - COURT.NET_HEIGHT, 0);
-    netGroup.add(collar);
-
-    // Heavy trapezoidal weighted base sitting neatly outside doubles line
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.56), baseMat);
-    base.position.set(postX + s * 0.18, 0.04, 0);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.07, 0.26), baseMat);
+    base.position.set(px + side * 0.06, 0.035, 0);
     base.castShadow = true;
     base.receiveShadow = true;
     netGroup.add(base);
 
-    const ballast = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.42), capMat);
-    ballast.position.set(postX + s * 0.25, 0.14, 0);
-    ballast.castShadow = true;
-    netGroup.add(ballast);
-
-    // Accent green safety plate
-    const plate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.43, 0.015, 0.57),
-      new THREE.MeshStandardMaterial({ color: 0x0d9488, roughness: 0.5 })
+    // Side vertical white net sleeves
+    const sideTape = new THREE.Mesh(
+      new THREE.BoxGeometry(0.014, netH, 0.012),
+      tapeMat
     );
-    plate.position.set(postX + s * 0.18, 0.084, 0);
-    netGroup.add(plate);
+    sideTape.position.set(side * halfW, COURT.NET_POST_Y - netH / 2, 0);
+    netGroup.add(sideTape);
   }
 
   return netGroup;
 }
 
-/** Elevated umpire chair on +X side near net */
-function createUmpireChair() {
-  const g = new THREE.Group();
-  const metalMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.78, roughness: 0.28 });
-  const padMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: 0x0d9488, roughness: 0.5 });
+/**
+ * Clean Japanese Gymnasium Wall Scoreboard (compatible with main.js scoreboard.update API)
+ */
+function createGymScoreboard() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 384;
+  const ctx = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
 
-  // 4 tapered legs
-  const legPositions = [
-    [-0.26, -0.26],
-    [0.26, -0.26],
-    [-0.26, 0.26],
-    [0.26, 0.26],
-  ];
-  for (const [lx, lz] of legPositions) {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.024, 1.55, 10), metalMat);
-    leg.position.set(lx, 0.775, lz);
-    leg.castShadow = true;
-    g.add(leg);
+  function update(p0Name, p1Name, score, games, server, speedKmh) {
+    // Clean matte dark slate gym board (high contrast in bright room, never harsh neon)
+    ctx.fillStyle = '#24303B';
+    ctx.fillRect(0, 0, 1024, 384);
+
+    // Warm cream inner frame line
+    ctx.strokeStyle = 'rgba(245, 239, 230, 0.24)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(14, 14, 996, 356);
+
+    // Header bar
+    ctx.fillStyle = '#1C2630';
+    ctx.fillRect(16, 16, 992, 68);
+    ctx.fillStyle = '#E8DFD1';
+    ctx.font = '700 26px "Inter", "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('INTER-HIGH GYMNASIUM · COURT 01', 42, 50);
+
+    ctx.fillStyle = '#F6C46D';
+    ctx.font = '700 24px "JetBrains Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${Math.round(speedKmh || 0)} KM/H`, 982, 50);
+
+    const drawRow = (idx, y, name, pts, gVal, isServer) => {
+      const col = TEAM_COLORS[idx].hex;
+      // Team color stripe
+      ctx.fillStyle = col;
+      ctx.fillRect(40, y - 34, 12, 68);
+
+      // Name
+      ctx.fillStyle = '#FBF9F5';
+      ctx.font = '700 42px "Inter", "Segoe UI", "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText((name || `P${idx + 1}`).slice(0, 14), 72, y + 2);
+
+      // Serve dot
+      if (isServer) {
+        ctx.fillStyle = '#F6C46D';
+        ctx.beginPath();
+        ctx.arc(648, y, 11, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Games box
+      ctx.fillStyle = '#1B252E';
+      ctx.fillRect(692, y - 38, 96, 76);
+      ctx.fillStyle = '#D6DEE6';
+      ctx.font = '800 48px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(gVal ?? 0), 740, y + 4);
+
+      // Points box
+      ctx.fillStyle = col;
+      ctx.fillRect(816, y - 42, 162, 84);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '900 58px "JetBrains Mono", monospace';
+      ctx.fillText(String(pts ?? 0), 897, y + 4);
+    };
+
+    drawRow(0, 162, p0Name, score?.[0], games?.[0], server === 0);
+
+    // Soft divider
+    ctx.strokeStyle = 'rgba(245, 239, 230, 0.14)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(40, 224);
+    ctx.lineTo(984, 224);
+    ctx.stroke();
+
+    drawRow(1, 290, p1Name, score?.[1], games?.[1], server === 1);
+
+    texture.needsUpdate = true;
   }
 
-  // Horizontal footrest & step rungs
-  for (const h of [0.35, 0.75, 1.15]) {
-    const rung = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.52), metalMat);
-    rung.position.set(0.26, h, 0);
-    g.add(rung);
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.025, 0.025), metalMat);
-    bar.position.set(0, h, 0.26);
-    g.add(bar);
-    const bar2 = bar.clone();
-    bar2.position.z = -0.26;
-    g.add(bar2);
-  }
-
-  // Seat platform
-  const platform = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.06, 0.62), accentMat);
-  platform.position.set(0, 1.56, 0);
-  platform.castShadow = true;
-  g.add(platform);
-
-  // Cushioned chair
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.44), padMat);
-  seat.position.set(0.04, 1.63, 0);
-  seat.castShadow = true;
-  g.add(seat);
-
-  const backrest = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.44, 0.44), padMat);
-  backrest.position.set(0.24, 1.88, 0);
-  backrest.castShadow = true;
-  g.add(backrest);
-
-  // Side writing/tablet arm
-  const desk = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 0.26), metalMat);
-  desk.position.set(-0.22, 1.84, 0.16);
-  g.add(desk);
-
-  g.position.set(4.18, 0, 0);
-  return g;
+  update('Player 1', 'Player 2', [0, 0], [0, 0], 0, 0);
+  return { texture, update };
 }
 
-/** Stadium lighting truss, floodlights & subtle volumetric cones */
-function createArenaLighting(scene) {
-  const lightGroup = new THREE.Group();
+/**
+ * Builds the Japanese Anime Gymnasium architecture:
+ * - Warm cream upper walls + wooden wainscoting lower walls
+ * - High clerestory daylight windows on -X wall with 4 soft volumetric sunbeams
+ * - Minimalist upper spectator balcony / tiered stands on +X and -Z ends
+ * - Light steel ceiling trusses & clean gym scoreboard
+ */
+function createGymArchitecture() {
+  const group = new THREE.Group();
+  group.name = 'anime_gym_architecture';
 
-  // Base ambient + hemisphere for crisp readability on court shadow side
-  const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0b3b2c, 0.72);
-  scene.add(hemi);
+  const halfX = 13.5;
+  const halfZ = 14.8;
+  const wallH = 10.2;
+  const wainscotH = 2.85;
 
-  const ambient = new THREE.AmbientLight(0xcbd5e1, 0.34);
-  scene.add(ambient);
-
-  // Primary overhead tournament key light with crisp PCFSoftShadowMap
-  const keyLight = new THREE.DirectionalLight(0xfffbeb, 1.45);
-  keyLight.position.set(5.5, 13.5, 6.2);
-  keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(2048, 2048);
-  keyLight.shadow.camera.near = 2;
-  keyLight.shadow.camera.far = 30;
-  keyLight.shadow.camera.left = -9;
-  keyLight.shadow.camera.right = 9;
-  keyLight.shadow.camera.top = 10;
-  keyLight.shadow.camera.bottom = -10;
-  keyLight.shadow.bias = -0.0005;
-  keyLight.shadow.normalBias = 0.02;
-  scene.add(keyLight);
-
-  // Cool rim fill light from opposite corner for athletic silhouette separation
-  const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.65);
-  rimLight.position.set(-7.5, 9.0, -8.0);
-  scene.add(rimLight);
-
-  //Overhead court spotlight for rich sheen & floor falloff
-  const courtSpot = new THREE.SpotLight(0xf8fafc, 160, 26, Math.PI * 0.44, 0.62, 1.35);
-  courtSpot.position.set(0, 10.2, 0);
-  courtSpot.target.position.set(0, 0, 0);
-  scene.add(courtSpot);
-  scene.add(courtSpot.target);
-
-  // Physical overhead light rigs (left/right side catwalks per BWF anti-glare layout)
-  const trussMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.75, roughness: 0.4 });
-  const housingMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.6, roughness: 0.35 });
-  const emitterMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-
-  // Soft additive volumetric halo cone material
-  const coneMat = new THREE.MeshBasicMaterial({
-    color: 0xe0f2fe,
-    transparent: true,
-    opacity: 0.026,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
+  const upperWallMat = new THREE.MeshStandardMaterial({
+    color: ANIME_GYM_PALETTE.wallUpper,
+    roughness: 0.88,
+    metalness: 0.0,
   });
 
-  const rigY = 8.8;
-  for (const s of [-1, 1]) {
-    const rx = s * 5.2;
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.28, 16.5), trussMat);
-    beam.position.set(rx, rigY, 0);
-    lightGroup.add(beam);
+  const wainscotTex = createWainscotingTexture();
+  const wainscotMat = new THREE.MeshStandardMaterial({
+    map: wainscotTex,
+    roughness: 0.62,
+    metalness: 0.02,
+  });
 
-    // Cross rafters
-    for (let z = -7.5; z <= 7.5; z += 3.0) {
-      const fixture = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.14, 1.05), housingMat);
-      fixture.position.set(rx, rigY - 0.16, z);
-      fixture.rotation.z = s * 0.46;
-      lightGroup.add(fixture);
+  const trimWoodMat = new THREE.MeshStandardMaterial({
+    color: 0xc49562,
+    roughness: 0.55,
+    metalness: 0.02,
+  });
 
-      const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.92), emitterMat);
-      panel.position.set(rx - s * 0.05, rigY - 0.23, z);
-      panel.rotation.x = Math.PI / 2;
-      panel.rotation.y = s * 0.46;
-      lightGroup.add(panel);
+  const columnMat = new THREE.MeshStandardMaterial({
+    color: 0xe3dbd0,
+    roughness: 0.72,
+    metalness: 0.08,
+  });
 
-      // Subtle light shaft cone aimed toward center court
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(2.6, 8.6, 16, 1, true), coneMat);
-      cone.position.set(rx - s * 1.9, rigY - 4.2, z);
-      cone.rotation.z = s * -0.44;
-      lightGroup.add(cone);
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0xc8d0d8,
+    roughness: 0.52,
+    metalness: 0.28,
+  });
+
+  const windowFrameMat = new THREE.MeshStandardMaterial({
+    color: 0x5c6670,
+    roughness: 0.48,
+    metalness: 0.32,
+  });
+
+  // --- Perimeter Walls (Upper plaster + Lower wood wainscoting + Baseboard + Cap rail) ---
+  const addWall = (w, x, z, rotY) => {
+    const wg = new THREE.Group();
+    wg.position.set(x, 0, z);
+    wg.rotation.y = rotY;
+
+    // Lower wood wainscoting
+    const lower = new THREE.Mesh(new THREE.PlaneGeometry(w, wainscotH), wainscotMat);
+    lower.position.y = wainscotH / 2;
+    lower.receiveShadow = true;
+    wg.add(lower);
+
+    // Upper cream wall
+    const upperH = wallH - wainscotH;
+    const upper = new THREE.Mesh(new THREE.PlaneGeometry(w, upperH), upperWallMat);
+    upper.position.y = wainscotH + upperH / 2;
+    upper.receiveShadow = true;
+    wg.add(upper);
+
+    // Horizontal wood cap rail between wainscoting and plaster
+    const capRail = new THREE.Mesh(new THREE.BoxGeometry(w, 0.11, 0.09), trimWoodMat);
+    capRail.position.set(0, wainscotH, 0.03);
+    capRail.receiveShadow = true;
+    wg.add(capRail);
+
+    // Floor baseboard
+    const baseBoard = new THREE.Mesh(new THREE.BoxGeometry(w, 0.14, 0.06), trimWoodMat);
+    baseBoard.position.set(0, 0.07, 0.02);
+    wg.add(baseBoard);
+
+    group.add(wg);
+  };
+
+  addWall(halfX * 2, 0, -halfZ, 0);             // Far wall (-Z)
+  addWall(halfX * 2, 0, halfZ, Math.PI);        // Near wall (+Z)
+  addWall(halfZ * 2, -halfX, 0, Math.PI / 2);   // Window wall (-X)
+  addWall(halfZ * 2, halfX, 0, -Math.PI / 2);   // Stand wall (+X)
+
+  // Architectural wall pilasters along -X and +X
+  const pillarZs = [-11.5, -5.75, 0, 5.75, 11.5];
+  for (const side of [-1, 1]) {
+    for (const pz of pillarZs) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.42, wallH, 0.42), columnMat);
+      col.position.set(side * (halfX - 0.18), wallH / 2, pz);
+      col.receiveShadow = true;
+      group.add(col);
     }
   }
+
+  // --- High Clerestory Daylight Windows on -X Wall + Volumetric Sunbeams ---
+  const skyTex = createWindowSkyTexture();
+  const windowGlassMat = new THREE.MeshBasicMaterial({
+    map: skyTex,
+    color: 0xffffff,
+  });
+
+  const shaftTex = createLightShaftTexture();
+  const lightShafts = [];
+  const windowZs = [-8.6, -2.85, 2.85, 8.6];
+  const winW = 4.65;
+  const winH = 3.2;
+  const winY = 6.35;
+
+  for (let i = 0; i < windowZs.length; i++) {
+    const wz = windowZs[i];
+    const winGroup = new THREE.Group();
+    winGroup.position.set(-halfX + 0.08, winY, wz);
+    winGroup.rotation.y = Math.PI / 2;
+
+    // Bright sunlit glass pane
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(winW, winH), windowGlassMat);
+    winGroup.add(pane);
+
+    // Outer frame borders
+    const ft = 0.11;
+    const fd = 0.16;
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(winW + ft * 2, ft, fd), windowFrameMat);
+    topBar.position.set(0, winH / 2, 0.04);
+    winGroup.add(topBar);
+
+    const botSill = new THREE.Mesh(new THREE.BoxGeometry(winW + ft * 2, 0.16, 0.28), columnMat);
+    botSill.position.set(0, -winH / 2 - 0.03, 0.08);
+    winGroup.add(botSill);
+
+    for (const sx of [-1, 1]) {
+      const stile = new THREE.Mesh(new THREE.BoxGeometry(ft, winH, fd), windowFrameMat);
+      stile.position.set(sx * (winW / 2 + ft / 2), 0, 0.04);
+      winGroup.add(stile);
+    }
+
+    // Inner mullions (3x2 grid)
+    for (const mx of [-winW / 6, winW / 6]) {
+      const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.055, winH, 0.09), windowFrameMat);
+      mullion.position.set(mx, 0, 0.03);
+      winGroup.add(mullion);
+    }
+    const transom = new THREE.Mesh(new THREE.BoxGeometry(winW, 0.06, 0.09), windowFrameMat);
+    transom.position.set(0, 0.12, 0.03);
+    winGroup.add(transom);
+
+    group.add(winGroup);
+
+    // Soft slanted volumetric sunbeam from each high window onto the court
+    const beamLen = 14.8;
+    const beamW = 3.85;
+    const baseOpacity = 0.145;
+
+    const beamMatA = new THREE.MeshBasicMaterial({
+      map: shaftTex,
+      color: 0xfff3d8,
+      transparent: true,
+      opacity: baseOpacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const beamMatB = beamMatA.clone();
+    beamMatB.opacity = baseOpacity * 0.72;
+
+    const beamGroup = new THREE.Group();
+    // Anchor at window center, slant downward toward +X (court) and slightly +Z
+    beamGroup.position.set(-halfX + 0.35, winY - 0.15, wz);
+    beamGroup.rotation.z = 0.88;  // Slants diagonally down-right across the court
+    beamGroup.rotation.x = 0.10;
+
+    const planeA = new THREE.Mesh(new THREE.PlaneGeometry(beamW, beamLen), beamMatA);
+    planeA.position.y = -beamLen / 2;
+    planeA.rotation.y = Math.PI / 2;
+    planeA.renderOrder = 3;
+    beamGroup.add(planeA);
+
+    const planeB = new THREE.Mesh(new THREE.PlaneGeometry(beamW * 0.88, beamLen), beamMatB);
+    planeB.position.y = -beamLen / 2;
+    planeB.rotation.y = Math.PI / 2 + 0.38;
+    planeB.renderOrder = 3;
+    beamGroup.add(planeB);
+
+    group.add(beamGroup);
+    lightShafts.push({
+      group: beamGroup,
+      matA: beamMatA,
+      matB: beamMatB,
+      baseOpacity,
+      baseZ: wz,
+      phase: i * 1.45,
+    });
+  }
+
+  // --- Minimalist Spectator Balcony / Tiered Stands on +X Side ---
+  const balconyGroup = new THREE.Group();
+  const concreteMat = new THREE.MeshStandardMaterial({
+    color: 0xe6dfd4,
+    roughness: 0.82,
+    metalness: 0.02,
+  });
+  const benchWoodMat = new THREE.MeshStandardMaterial({
+    color: 0xc9965d,
+    roughness: 0.6,
+  });
+  const railMat = new THREE.MeshStandardMaterial({
+    color: 0x9aa6b2,
+    roughness: 0.42,
+    metalness: 0.45,
+  });
+
+  // Second-floor gallery slab along +X wall
+  const galleryDepth = 3.2;
+  const galleryY = 3.65;
+  const galleryLen = halfZ * 1.88;
+  const gallerySlab = new THREE.Mesh(
+    new THREE.BoxGeometry(galleryDepth, 0.28, galleryLen),
+    concreteMat
+  );
+  gallerySlab.position.set(halfX - galleryDepth / 2, galleryY, 0);
+  gallerySlab.receiveShadow = true;
+  balconyGroup.add(gallerySlab);
+
+  // 3 stepped minimalist spectator tiers on the balcony
+  for (let tier = 0; tier < 3; tier++) {
+    const stepH = 0.44;
+    const stepD = 0.78;
+    const stepX = halfX - galleryDepth + 0.85 + tier * stepD;
+    const stepY = galleryY + 0.14 + (tier + 0.5) * stepH;
+
+    const riser = new THREE.Mesh(
+      new THREE.BoxGeometry(stepD, stepH, galleryLen - 0.6),
+      concreteMat
+    );
+    riser.position.set(stepX, stepY, 0);
+    balconyGroup.add(riser);
+
+    // Wooden bench top on each tier
+    const benchTop = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.06, galleryLen - 1.2),
+      benchWoodMat
+    );
+    benchTop.position.set(stepX - 0.12, stepY + stepH / 2 + 0.03, 0);
+    balconyGroup.add(benchTop);
+  }
+
+  // Clean horizontal metal safety railing along balcony front edge
+  const railX = halfX - galleryDepth + 0.08;
+  for (const ry of [galleryY + 0.52, galleryY + 0.96]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, galleryLen), railMat);
+    rail.position.set(railX, ry, 0);
+    balconyGroup.add(rail);
+  }
+  for (let rz = -galleryLen / 2 + 0.5; rz <= galleryLen / 2 - 0.4; rz += 2.2) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.92, 0.045), railMat);
+    post.position.set(railX, galleryY + 0.54, rz);
+    balconyGroup.add(post);
+  }
+
+  // Minimalist far-end (-Z) low spectator bleacher silhouette
+  const farBleacherW = 14.0;
+  for (let tier = 0; tier < 3; tier++) {
+    const h = 0.36;
+    const d = 0.62;
+    const step = new THREE.Mesh(
+      new THREE.BoxGeometry(farBleacherW, h, d),
+      concreteMat
+    );
+    step.position.set(0, h / 2 + tier * h, -halfZ + 1.85 - tier * d);
+    step.receiveShadow = true;
+    balconyGroup.add(step);
+
+    const plank = new THREE.Mesh(
+      new THREE.BoxGeometry(farBleacherW - 0.4, 0.05, 0.36),
+      benchWoodMat
+    );
+    plank.position.set(0, (tier + 1) * h + 0.025, -halfZ + 1.9 - tier * d);
+    balconyGroup.add(plank);
+  }
+
+  group.add(balconyGroup);
+
+  // --- Light Steel Ceiling Trusses & Bright Gym Ceiling ---
+  const ceiling = new THREE.Mesh(
+    new THREE.PlaneGeometry(halfX * 2 + 1, halfZ * 2 + 1),
+    new THREE.MeshStandardMaterial({ color: 0xf4f0e8, roughness: 0.92 })
+  );
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.y = wallH;
+  group.add(ceiling);
+
+  for (const tz of [-10.5, -5.25, 0, 5.25, 10.5]) {
+    const lowerChord = new THREE.Mesh(new THREE.BoxGeometry(halfX * 2, 0.18, 0.16), steelMat);
+    lowerChord.position.set(0, wallH - 0.95, tz);
+    group.add(lowerChord);
+
+    const upperChord = new THREE.Mesh(new THREE.BoxGeometry(halfX * 2, 0.16, 0.16), steelMat);
+    upperChord.position.set(0, wallH - 0.2, tz);
+    group.add(upperChord);
+  }
+
+  // --- Wall-Mounted Scoreboard on Far (-Z) Wall ---
+  const scoreboard = createGymScoreboard();
+  const boardFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(6.2, 2.38, 0.22),
+    new THREE.MeshStandardMaterial({ color: 0x2c3844, roughness: 0.55, metalness: 0.2 })
+  );
+  boardFrame.position.set(0, 5.15, -halfZ + 0.16);
+  group.add(boardFrame);
+
+  const boardFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.96, 2.2),
+    new THREE.MeshBasicMaterial({ map: scoreboard.texture })
+  );
+  boardFace.position.set(0, 5.15, -halfZ + 0.28);
+  group.add(boardFace);
+
+  // --- Minimalist Wooden Courtside Benches on -X side ---
+  for (const bz of [-2.4, 2.4]) {
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 1.55), benchWoodMat);
+    seat.position.set(-5.3, 0.42, bz);
+    seat.castShadow = true;
+    seat.receiveShadow = true;
+    group.add(seat);
+
+    for (const lz of [-0.58, 0.58]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.4, 0.06), windowFrameMat);
+      leg.position.set(-5.3, 0.2, bz + lz);
+      leg.castShadow = true;
+      group.add(leg);
+    }
+  }
+
+  return { group, scoreboard, lightShafts };
+}
+
+/**
+ * Builds the Anime Gymnasium Lighting Rig:
+ * - Warm golden DirectionalLight (#FFF0D4) slanting from the -X high windows with 2048x2048 PCFSoftShadowMap
+ * - HemisphereLight (cool sky #D8ECFF + warm wood bounce #B88655) for anime "warm sunlit + cool crisp shadow" contrast
+ * - Subtle cool fill directional light to keep back-lit forms clean and luminous
+ */
+function createGymLighting() {
+  const lightGroup = new THREE.Group();
+  lightGroup.name = 'anime_gym_lighting';
+
+  // 1. Primary Warm Golden Sun DirectionalLight from -X window wall
+  const sunLight = new THREE.DirectionalLight(ANIME_GYM_PALETTE.sunColor, 2.15);
+  sunLight.position.set(-13.5, 13.8, 4.2);
+  sunLight.target.position.set(0.6, 0, -0.4);
+  sunLight.castShadow = true;
+
+  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.camera.near = 2.0;
+  sunLight.shadow.camera.far = 38.0;
+  sunLight.shadow.camera.left = -11.5;
+  sunLight.shadow.camera.right = 11.5;
+  sunLight.shadow.camera.top = 11.5;
+  sunLight.shadow.camera.bottom = -11.5;
+  sunLight.shadow.bias = -0.00035;
+  sunLight.shadow.normalBias = 0.025;
+  sunLight.shadow.radius = 2.4;
+
+  lightGroup.add(sunLight);
+  lightGroup.add(sunLight.target);
+
+  // 2. HemisphereLight: cool fresh sky blue + warm wood floor bounce
+  const hemiLight = new THREE.HemisphereLight(
+    ANIME_GYM_PALETTE.hemiSky,
+    ANIME_GYM_PALETTE.hemiGround,
+    1.12
+  );
+  hemiLight.position.set(0, 14, 0);
+  lightGroup.add(hemiLight);
+
+  // 3. Soft cool opposite fill (no shadows) to lift shadow planes with crisp anime clarity
+  const coolFill = new THREE.DirectionalLight(0xdceeff, 0.42);
+  coolFill.position.set(11.0, 8.5, -7.0);
+  lightGroup.add(coolFill);
 
   return lightGroup;
 }
 
-/** Build surrounding arena enclosure, spectator risers, perimeter A-boards & scoreboard */
-function createArenaSurround() {
-  const g = new THREE.Group();
-  const arenaW = 28;
-  const arenaL = 32;
-  const wallH = 12;
-
-  // Acoustic dark slate walls
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0x0b1220, roughness: 0.92, metalness: 0.05 });
-  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(arenaW, wallH), wallMat);
-  backWall.position.set(0, wallH / 2, -arenaL / 2);
-  g.add(backWall);
-
-  const frontWall = backWall.clone();
-  frontWall.position.z = arenaL / 2;
-  frontWall.rotation.y = Math.PI;
-  g.add(frontWall);
-
-  const sideWallL = new THREE.Mesh(new THREE.PlaneGeometry(arenaL, wallH), wallMat);
-  sideWallL.position.set(-arenaW / 2, wallH / 2, 0);
-  sideWallL.rotation.y = Math.PI / 2;
-  g.add(sideWallL);
-
-  const sideWallR = sideWallL.clone();
-  sideWallR.position.x = arenaW / 2;
-  sideWallR.rotation.y = -Math.PI / 2;
-  g.add(sideWallR);
-
-  // Dark ceiling canopy
-  const ceiling = new THREE.Mesh(
-    new THREE.PlaneGeometry(arenaW, arenaL),
-    new THREE.MeshStandardMaterial({ color: 0x060b14, roughness: 1 })
-  );
-  ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.y = 10.6;
-  g.add(ceiling);
-
-  // Spectator tiered seating bleachers along sides & ends
-  const stepMat1 = new THREE.MeshStandardMaterial({ color: 0x111b2d, roughness: 0.88 });
-  const stepMat2 = new THREE.MeshStandardMaterial({ color: 0x16243b, roughness: 0.88 });
-  const crowdDots = [];
-  const rng = mulberry32(404);
-
-  for (let tier = 0; tier < 5; tier++) {
-    const h = 0.72;
-    const depth = 1.05;
-    const y = h / 2 + tier * h;
-    const distX = 7.9 + tier * depth;
-    const mat = tier % 2 === 0 ? stepMat1 : stepMat2;
-
-    for (const s of [-1, 1]) {
-      const stand = new THREE.Mesh(new THREE.BoxGeometry(depth, h * (tier + 1), 22), mat);
-      stand.position.set(s * distX, (h * (tier + 1)) / 2, 0);
-      g.add(stand);
-
-      // Subtle seated crowd silhouettes/lights
-      for (let z = -9.5; z <= 9.5; z += 0.95) {
-        if (rng() > 0.35) {
-          crowdDots.push(s * (distX - 0.12), y + 0.56, z + (rng() - 0.5) * 0.25);
-        }
-      }
-    }
-
-    const distZ = 11.4 + tier * depth;
-    for (const s of [-1, 1]) {
-      const endStand = new THREE.Mesh(new THREE.BoxGeometry(15.6, h * (tier + 1), depth), mat);
-      endStand.position.set(0, (h * (tier + 1)) / 2, s * distZ);
-      g.add(endStand);
-    }
-  }
-
-  // Stylized crowd head silhouettes for stadium scale
-  const crowdGeom = new THREE.BufferGeometry();
-  crowdGeom.setAttribute('position', new THREE.Float32BufferAttribute(crowdDots, 3));
-  const crowdPoints = new THREE.Points(
-    crowdGeom,
-    new THREE.PointsMaterial({ color: 0x475569, size: 0.34, transparent: true, opacity: 0.65 })
-  );
-  g.add(crowdPoints);
-
-  // Courtside A-board perimeter barriers
-  const bannerFrontTex = createBannerTexture('BWF AI CHAMPIONSHIP  ·  SINGLES', '#10b981');
-  const bannerSideTex = createBannerTexture('60HZ RK4 PHYSICS ENGINE  ·  3D REPLAY', '#0ea5e9');
-  const bannerFrontMat = new THREE.MeshStandardMaterial({ map: bannerFrontTex, roughness: 0.5 });
-  const bannerSideMat = new THREE.MeshStandardMaterial({ map: bannerSideTex, roughness: 0.5 });
-  const backMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.8 });
-
-  const addBarrier = (w, x, z, rotY, mat) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.72, 0.14), [
-      backMat, backMat, backMat, backMat, mat, backMat,
-    ]);
-    mesh.position.set(x, 0.36, z);
-    mesh.rotation.y = rotY;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    g.add(mesh);
-  };
-
-  addBarrier(10.8, 0, -9.2, 0, bannerFrontMat);
-  addBarrier(10.8, 0, 9.2, Math.PI, bannerFrontMat);
-  addBarrier(16.6, -5.6, 0, Math.PI / 2, bannerSideMat);
-  addBarrier(16.6, 5.6, 0, -Math.PI / 2, bannerSideMat);
-
-  // Large far-end Arena LED Scoreboard
-  const scoreboard = createArenaScoreboard();
-  const boardFrame = new THREE.Mesh(
-    new THREE.BoxGeometry(6.6, 2.55, 0.24),
-    new THREE.MeshStandardMaterial({ color: 0x0a0f1a, metalness: 0.5, roughness: 0.4 })
-  );
-  boardFrame.position.set(0, 4.35, -10.8);
-  g.add(boardFrame);
-
-  const boardFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(6.3, 2.34),
-    new THREE.MeshBasicMaterial({ map: scoreboard.texture })
-  );
-  boardFace.position.set(0, 4.35, -10.67);
-  g.add(boardFace);
-
-  // Support pillars for scoreboard
-  const pillarMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.4 });
-  for (const s of [-1, 1]) {
-    const p = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.2, 0.24), pillarMat);
-    p.position.set(s * 2.4, 1.6, -10.8);
-    g.add(p);
-  }
-
-  // Team courtside benches on -X side
-  const benchMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65 });
-  for (const z of [-2.4, 2.4]) {
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.42, 1.5), benchMat);
-    bench.position.set(-4.65, 0.21, z);
-    bench.castShadow = true;
-    bench.receiveShadow = true;
-    g.add(bench);
-  }
-
-  return { group: g, scoreboard };
-}
-
 /**
- * Builds the complete BWF badminton arena, court lines, net, lights, and props.
+ * Builds the complete Japanese Anime Gymnasium arena, double-layer floor,
+ * sharp white BWF lines, parabolic net, volumetric sunbeams, lighting, and scoreboard.
  */
 export function buildArena(scene) {
   const arenaGroup = new THREE.Group();
-  arenaGroup.name = 'badminton_arena';
+  arenaGroup.name = 'anime_badminton_gym';
 
-  // 1. Procedural maple wood surround floor
-  const woodTex = createWoodTextures();
+  // 1. Outer Honey Oak Wood Floor (#D79E63 ~ #C28247) with soft specular highlight
+  const woodTex = createHoneyOakTextures();
   const woodFloor = new THREE.Mesh(
-    new THREE.PlaneGeometry(26, 30),
+    new THREE.PlaneGeometry(28, 31),
     new THREE.MeshStandardMaterial({
       map: woodTex.map,
       bumpMap: woodTex.bumpMap,
-      bumpScale: 0.008,
+      bumpScale: 0.005,
       roughnessMap: woodTex.roughnessMap,
-      roughness: 0.68,
+      roughness: 0.36,
       metalness: 0.04,
     })
   );
   woodFloor.rotation.x = -Math.PI / 2;
-  woodFloor.position.y = -0.004;
+  woodFloor.position.y = -0.003;
   woodFloor.receiveShadow = true;
   arenaGroup.add(woodFloor);
 
-  // 2. Pro tournament emerald PVC court mat (margin around doubles lines)
+  // 2. Center Japanese Tournament Green Court Mat (#2F8F76)
   const matTex = createCourtMatTextures();
   const matWidth = (COURT.DOUBLES_HALF_WIDTH + 0.95) * 2;
   const matLength = (COURT.HALF_LENGTH + 1.55) * 2;
@@ -875,10 +1042,10 @@ export function buildArena(scene) {
     new THREE.MeshStandardMaterial({
       map: matTex.map,
       bumpMap: matTex.bumpMap,
-      bumpScale: 0.004,
+      bumpScale: 0.003,
       roughnessMap: matTex.roughnessMap,
-      roughness: 0.72,
-      metalness: 0.02,
+      roughness: 0.68,
+      metalness: 0.01,
     })
   );
   courtMat.rotation.x = -Math.PI / 2;
@@ -886,37 +1053,37 @@ export function buildArena(scene) {
   courtMat.receiveShadow = true;
   arenaGroup.add(courtMat);
 
-  // Crisp subtle outer border around mat
+  // Thin crisp mat border bevel
   const matTrim = new THREE.Mesh(
-    new THREE.BoxGeometry(matWidth + 0.06, 0.008, matLength + 0.06),
-    new THREE.MeshStandardMaterial({ color: 0x064e3b, roughness: 0.85 })
+    new THREE.BoxGeometry(matWidth + 0.08, 0.006, matLength + 0.08),
+    new THREE.MeshStandardMaterial({ color: 0x226b58, roughness: 0.78 })
   );
-  matTrim.position.y = -0.0045;
+  matTrim.position.y = -0.0035;
+  matTrim.receiveShadow = true;
   arenaGroup.add(matTrim);
 
-  // 3. Exact BWF 0.04m wide white court lines (SPEC.md section 2.2)
+  // 3. Razor-sharp pure white BWF standard singles/doubles lines at y = 0.005
   const lineMat = new THREE.MeshStandardMaterial({
-    color: 0xf8fafc,
-    roughness: 0.55,
+    color: ANIME_GYM_PALETTE.lineWhite,
+    roughness: 0.42,
     metalness: 0.0,
   });
 
-  const wD = COURT.DOUBLES_HALF_WIDTH; // 3.05
-  const wS = COURT.SINGLES_HALF_WIDTH; // 2.59
-  const hL = COURT.HALF_LENGTH;        // 6.70
-  const sS = COURT.SHORT_SERVICE_Z;    // 1.98
+  const wD = COURT.DOUBLES_HALF_WIDTH;     // 3.05
+  const wS = COURT.SINGLES_HALF_WIDTH;     // 2.59
+  const hL = COURT.HALF_LENGTH;            // 6.70
+  const sS = COURT.SHORT_SERVICE_Z;        // 1.98
   const dL = COURT.DOUBLES_LONG_SERVICE_Z; // 5.94
   const hw = COURT.LINE_WIDTH / 2;
 
   const linesGroup = new THREE.Group();
   linesGroup.name = 'bwf_court_lines';
 
-  // Lines are drawn so outer edges align with official BWF measurements (lines included in court)
   // Baselines (Z = ±6.70)
   linesGroup.add(createLineMesh(-wD, -hL + hw, wD, -hL + hw, lineMat));
   linesGroup.add(createLineMesh(-wD, hL - hw, wD, hL - hw, lineMat));
 
-  // Doubles outer sidelines (X = ±3.05)
+  // Doubles sidelines (X = ±3.05)
   linesGroup.add(createLineMesh(-wD + hw, -hL, -wD + hw, hL, lineMat));
   linesGroup.add(createLineMesh(wD - hw, -hL, wD - hw, hL, lineMat));
 
@@ -932,72 +1099,54 @@ export function buildArena(scene) {
   linesGroup.add(createLineMesh(-wD, -sS - hw, wD, -sS - hw, lineMat));
   linesGroup.add(createLineMesh(-wD, sS + hw, wD, sS + hw, lineMat));
 
-  // Center lines (X = 0, |Z| in [1.98, 6.70])
+  // Center service lines (X = 0)
   linesGroup.add(createLineMesh(0, sS, 0, hL, lineMat));
   linesGroup.add(createLineMesh(0, -hL, 0, -sS, lineMat));
 
   arenaGroup.add(linesGroup);
 
-  // Subtle net projection shadow line on the floor along Z = 0
+  // Subtle net ground shadow strip along Z = 0
   const netShadowLine = new THREE.Mesh(
-    new THREE.PlaneGeometry(wD * 2 + 0.1, 0.06),
-    new THREE.MeshBasicMaterial({ color: 0x052e23, transparent: true, opacity: 0.45 })
+    new THREE.PlaneGeometry(wD * 2 + 0.08, 0.055),
+    new THREE.MeshBasicMaterial({
+      color: 0x164a3d,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    })
   );
   netShadowLine.rotation.x = -Math.PI / 2;
-  netShadowLine.position.y = 0.002;
+  netShadowLine.position.y = 0.003;
   arenaGroup.add(netShadowLine);
 
-  // 4. Parabolic 3D Net + Posts
+  // 4. Parabolic Net & Posts
   arenaGroup.add(createNetSystem());
 
-  // 5. Umpire chair
-  arenaGroup.add(createUmpireChair());
+  // 5. Anime Gymnasium Lighting Rig
+  arenaGroup.add(createGymLighting());
 
-  // 6. Lighting rig & shadows
-  arenaGroup.add(createArenaLighting(scene));
-
-  // 7. Arena walls, stands, banners & live scoreboard
-  const { group: surroundGroup, scoreboard } = createArenaSurround();
-  arenaGroup.add(surroundGroup);
-
-  // 8. Landing point feedback ripple ring (for point events)
-  const rippleGeom = new THREE.RingGeometry(0.14, 0.24, 32);
-  const rippleMat = new THREE.MeshBasicMaterial({
-    color: 0x10b981,
-    transparent: true,
-    opacity: 0,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const landingRipple = new THREE.Mesh(rippleGeom, rippleMat);
-  landingRipple.rotation.x = -Math.PI / 2;
-  landingRipple.position.y = 0.012;
-  arenaGroup.add(landingRipple);
+  // 6. Gymnasium Walls, Wainscoting, High Windows, Volumetric Light Shafts, Balcony & Scoreboard
+  const { group: archGroup, scoreboard, lightShafts } = createGymArchitecture();
+  arenaGroup.add(archGroup);
 
   scene.add(arenaGroup);
+
+  let animClock = 0;
 
   return {
     arenaGroup,
     scoreboard,
-    landingRipple,
-    showLandingRipple(x, z, isInBounds) {
-      landingRipple.position.set(x, 0.012, z);
-      landingRipple.material.color.setHex(isInBounds ? 0x34d399 : 0xf43f5e);
-      landingRipple.userData.activeTime = 0;
-      landingRipple.visible = true;
-    },
+    // Kept as a clean no-op hook so main.js point events remain non-breaking without noisy particle effects
+    showLandingRipple() {},
     updateEffects(dt) {
-      if (landingRipple.userData.activeTime !== undefined) {
-        landingRipple.userData.activeTime += dt;
-        const p = landingRipple.userData.activeTime / 0.85;
-        if (p >= 1) {
-          landingRipple.material.opacity = 0;
-          landingRipple.userData.activeTime = undefined;
-        } else {
-          const s = 1 + p * 3.8;
-          landingRipple.scale.set(s, s, 1);
-          landingRipple.material.opacity = (1 - p) * 0.9;
-        }
+      animClock += dt;
+      // Gentle breathing shimmer on the 4 slanted clerestory sunbeams
+      for (const shaft of lightShafts) {
+        const breath = Math.sin(animClock * 0.75 + shaft.phase);
+        const sway = Math.sin(animClock * 0.42 + shaft.phase * 0.7);
+        shaft.matA.opacity = shaft.baseOpacity * (0.88 + 0.16 * breath);
+        shaft.matB.opacity = shaft.baseOpacity * 0.72 * (0.86 + 0.18 * -breath);
+        shaft.group.position.z = shaft.baseZ + sway * 0.08;
       }
     },
   };

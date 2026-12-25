@@ -1,0 +1,367 @@
+{
+  "version": 1,
+  "attributes": [
+    {"key": "power", "name": "力量", "short": "力", "description": "压平杀球与平抽的拍面、加深线路威胁；高力量下压更有质量，但非甜区勉强强攻仍会放大风险。"},
+    {"key": "speed", "name": "速度", "short": "速", "description": "加快启动、到位与二次回位效率；移动由体力预算与防抖控制，不靠无谓冲刺耗体。"},
+    {"key": "stamina", "name": "体能", "short": "体", "description": "决定低体力时的配速与续航：体能越高越晚收力，越能维持追球、回位和战术执行质量。"},
+    {"key": "technique", "name": "技术", "short": "技", "description": "提高落点控制与甜区击球稳定性，让到位时的刁钻球更稳地贴近边线。"},
+    {"key": "anticipation", "name": "预判", "short": "判", "description": "延长来球轨迹前视窗口、减小截击点估计误差，更早占据甜区位置。"},
+    {"key": "composure", "name": "心态", "short": "心", "description": "在关键分（18分后）、落后和连续失分时减少落点波动，保持战术执行稳定。"}
+  ],
+  "types": [
+    {"key": "attack", "name": "强攻", "mark": "攻", "color": "#ff6b4a", "description": "类型被动：高点杀球候选权重更高，杀球后更积极向中前场跟进。", "tactic": "attack"},
+    {"key": "steady", "name": "稳健", "mark": "稳", "color": "#48b8a2", "description": "类型被动：非甜区或被动击球时安全高远/平抽权重上升，落点宽度更收敛。", "tactic": "counter"},
+    {"key": "learning", "name": "学习", "mark": "学", "color": "#9d8cff", "description": "类型被动：0层研究也有基础球路阅读收益；失败积累研究最多2层，仅学习型队友获得研究预判与稳定性加成。", "tactic": "control"},
+    {"key": "agile", "name": "灵巧", "mark": "灵", "color": "#f1bd4a", "description": "类型被动：击后回位与二次启动更积极，网前截击候选权重小幅提升。", "tactic": "control"}
+  ],
+  "qualities": [
+    {"key": "common", "name": "普通", "grade": "C", "level_cap": 10, "budget": 180, "recruit_cost": 100, "color": "#9aa7b8", "description": "共享轨迹预测与甜区击球底座。"},
+    {"key": "fine", "name": "精良", "grade": "B", "level_cap": 15, "budget": 205, "recruit_cost": 170, "color": "#62c6ff", "description": "共享轨迹预测与甜区击球底座。"},
+    {"key": "excellent", "name": "优秀", "grade": "A", "level_cap": 20, "budget": 230, "recruit_cost": 280, "color": "#b18cff", "description": "共享轨迹预测与甜区击球底座。"},
+    {"key": "rare", "name": "卓越", "grade": "S", "level_cap": 25, "budget": 255, "recruit_cost": 420, "color": "#ffb34f", "description": "共享轨迹预测与甜区击球底座。"},
+    {"key": "legend", "name": "传奇", "grade": "L", "level_cap": 30, "budget": 280, "recruit_cost": 600, "color": "#ff6f91", "special": "赛场自适应", "description": "同样具备轨迹预测与甜区底座，额外拥有约2倍速的对手画像更新与更强的针对性落点适应。"}
+  ],
+  "tactics": [
+    {"key": "attack", "name": "进攻压制", "mark": "攻", "description": "偏前准备站位，高点强杀与平抽下压、击后中前场跟进；轻克控场调动，但连续强攻更耗体能。"},
+    {"key": "control", "name": "控场调动", "mark": "控", "description": "均衡站位，按对手站位反向吊底线/推网前、左右调动；轻克防守反击。"},
+    {"key": "counter", "name": "防守反击", "mark": "反", "description": "偏后准备站位，非甜区与疲劳时优先安全过渡保留体能，抓对手失位反击；轻克进攻压制。"}
+  ],
+  "traits": [
+    {"key": "cannon", "name": "重炮手", "description": "高点且自身到位平衡时，杀球与平抽的拍面闭合和线路深度威胁提升；非高点不额外加成。", "types": ["attack"]},
+    {"key": "wall", "name": "铁壁", "description": "疲劳积累更慢，低体力与防守重置球更稳定。", "types": ["steady"]},
+    {"key": "scholar", "name": "比赛阅读者", "description": "研究上限仍为2层（不额外加层），每层研究效果提升约28%。", "types": ["learning"]},
+    {"key": "fox", "name": "疾风步", "description": "击后回位目标切换更高效，减少多余折返与急停制动。", "types": ["agile"]},
+    {"key": "clutch", "name": "关键先生", "description": "任一方分数达到18分（含平分后）时提供心态稳定收益；18分前与无此特长一致。", "types": ["attack", "steady", "learning", "agile"]},
+    {"key": "craft", "name": "落点大师", "description": "自身处于甜区且到位平衡时允许更贴边落点；勉强够球时不加宽度。", "types": ["attack", "steady", "learning", "agile"]}
+  ],
+  "affixes": [
+    {"key": "net_hunter", "name": "网前猎手", "category": "behavior", "description": "自身在前场可控高度击球时，搓放与封网候选权重提升，落点贴网且拍面保守；被动后场无加成。"},
+    {"key": "slow_starter", "name": "慢热型", "category": "behavior", "description": "开局双方总分低于12分时落点更稳少贴线；达到12分后高点下压候选权重小幅提升。"},
+    {"key": "deficit_focus", "name": "追分专注", "category": "behavior", "description": "落后4分及以上时，压力带来的负面落点波动与收敛惩罚减半，保持执行稳定。"},
+    {"key": "deep_press", "name": "底线压迫", "category": "behavior", "description": "自身平衡击球打出高远或平抽时，目标深度增加约4%（保留底线安全余量）。"},
+    {"key": "wide_move", "name": "大范围调动", "category": "behavior", "description": "对手横坐标接近中路且自身非极度被动时，非杀球落点更倾向远离对手重心的一侧。"},
+    {"key": "serve_variation", "name": "发球变化", "category": "behavior", "description": "发短球时在合法对角发球区内按发球计数交替选择内角与外角落点。"}
+  ],
+  "affix_values": {
+    "common": [2, 3],
+    "fine": [2, 4],
+    "excellent": [3, 4],
+    "rare": [3, 5],
+    "legend": [4, 6]
+  },
+  "serve_plans": [
+    {"key": "auto", "name": "自动（按战术）"},
+    {"key": "short", "name": "贴网短球"},
+    {"key": "long", "name": "偷后场平高"},
+    {"key": "body", "name": "追身发球"}
+  ],
+  "receive_plans": [
+    {"key": "auto", "name": "自动（按战术）"},
+    {"key": "net", "name": "搓放网前"},
+    {"key": "push", "name": "推挑底线"},
+    {"key": "attack", "name": "抢高扑击"}
+  ],
+  "instructions": [
+    {"key": "balanced", "name": "均衡执行"},
+    {"key": "wide_move", "name": "拉开调动"},
+    {"key": "front_control", "name": "网前压迫"},
+    {"key": "deep_stamina", "name": "底线消耗"}
+  ],
+  "stage_modifiers": {
+    "decider_bo3": {
+      "key": "decider_bo3",
+      "name": "决胜三局制",
+      "badge": "G3 三局两胜",
+      "description": "若团体赛战至 1:1 决胜场（G3），该场采用完整 BWF 三局两胜制（Bo3），全面检验持久战力。"
+    },
+    "early_crunch": {
+      "key": "early_crunch",
+      "name": "高压场馆",
+      "badge": "14分入关键分",
+      "description": "本关进入关键分压力判定的门槛由 18 分提前至 14 分，更加考验心态属性与关键先生特长。"
+    },
+    "net_arena": {
+      "key": "net_arena",
+      "name": "网前风口",
+      "badge": "对手偏网前压迫",
+      "description": "本关对手普遍携带网前猎手倾向并偏重前场施压，考验接发挑后场与中前场速度。"
+    },
+    "marathon_court": {
+      "key": "marathon_court",
+      "name": "耐力焦土",
+      "badge": "对手偏底线消耗",
+      "description": "本关对手普遍倾向底线拉吊与体能消耗，合理安排体能配速与多拍应对尤为关键。"
+    }
+  },
+  "equipment": {
+    "rackets": [
+      {
+        "key": "blade_power",
+        "name": "破风重刃",
+        "style": "进攻拍",
+        "cost": 220,
+        "unique": false,
+        "unlock_chapter": 1,
+        "pros": "甜区高点杀球拍面更下压、杀球线路深度 +3%，强攻终结更有穿透力。",
+        "cons": "非甜区强攻的体能敏感度略高，被动防守倾向略弱。"
+      },
+      {
+        "key": "silk_control",
+        "name": "静水点落",
+        "style": "控制拍",
+        "cost": 220,
+        "unique": false,
+        "unlock_chapter": 1,
+        "pros": "甜区吊球与网前落点更敢贴边（+4%），被动时减少低命中盲抽。",
+        "cons": "高点主动强杀候选权重小幅收敛（-8%）。"
+      },
+      {
+        "key": "wing_speed",
+        "name": "疾影轻翼",
+        "style": "速度拍",
+        "cost": 240,
+        "unique": false,
+        "unlock_chapter": 1,
+        "pros": "击后回位启动更干脆，中前场平抽与连贯压迫倾向提升（+10%）。",
+        "cons": "深区强杀拍面闭合偏保守，重炮纵深略减。"
+      },
+      {
+        "key": "fortress_arc",
+        "name": "磐石长弓",
+        "style": "续航拍",
+        "cost": 240,
+        "unique": false,
+        "unlock_chapter": 1,
+        "pros": "低体力阶段配速更从容、高远球防守过渡更稳，适合拉吊消耗战。",
+        "cons": "抢攻爆发权重略收敛（-6%），偏向稳扎稳打。"
+      },
+      {
+        "key": "gilded_crest",
+        "name": "羽锋·金印",
+        "style": "限定拍",
+        "cost": 460,
+        "unique": true,
+        "unlock_chapter": 2,
+        "pros": "关键分落点波动收敛更稳，发球与调动线路变化更丰富（全队唯一）。",
+        "cons": "普通局面偏稳健执行，不会盲目拉高冒险权重。"
+      },
+      {
+        "key": "apex_sovereign",
+        "name": "名人堂·苍穹",
+        "style": "传奇限定拍",
+        "cost": 680,
+        "unique": true,
+        "unlock_chapter": 4,
+        "pros": "甜区落点控制与对手习惯适应能力同步微幅增强（全队唯一，亦可由世界杯首冠获赠）。",
+        "cons": "高节奏对抗下对体能管理要求更高。"
+      }
+    ],
+    "tensions": [
+      {
+        "key": "medium",
+        "name": "25磅 · 均衡",
+        "cost": 0,
+        "description": "标准穿线磅数，兼顾出球弹性与落点控制，无额外取舍偏向。"
+      },
+      {
+        "key": "low",
+        "name": "22磅 · 柔弹容错",
+        "cost": 0,
+        "description": "非甜区与被动击球更易安全过渡（高远/挑球更稳），但极限边线锐度略收。"
+      },
+      {
+        "key": "high",
+        "name": "28磅 · 精准控落",
+        "cost": 0,
+        "description": "甜区平衡击球时落点更精准贴边、平抽更利落，但非甜区勉强出手风险略增。"
+      }
+    ]
+  },
+  "training_costs": {
+    "respec_funds": 80,
+    "retrain_affix_funds": 120,
+    "secondary_affix_funds": 280,
+    "secondary_affix_min_level": 8,
+    "secondary_affix_min_wins": 3,
+    "camp_xp_funds": 90,
+    "camp_xp_amount": 60
+  },
+  "chapter_milestones": [
+    {"id": "ch1_s6", "chapter": 1, "stars": 6, "title": "青训初成", "rewards": {"funds": 120, "tickets": 1, "free_refresh": 0}},
+    {"id": "ch1_s10", "chapter": 1, "stars": 10, "title": "青训标兵", "rewards": {"funds": 160, "tickets": 1, "free_refresh": 1}},
+    {"id": "ch1_s15", "chapter": 1, "stars": 15, "title": "青训满星", "rewards": {"funds": 240, "tickets": 2, "free_refresh": 1}},
+    {"id": "ch2_s6", "chapter": 2, "stars": 6, "title": "城市黑马", "rewards": {"funds": 160, "tickets": 1, "free_refresh": 0}},
+    {"id": "ch2_s10", "chapter": 2, "stars": 10, "title": "节奏大师", "rewards": {"funds": 220, "tickets": 2, "free_refresh": 1}},
+    {"id": "ch2_s15", "chapter": 2, "stars": 15, "title": "城市满星", "rewards": {"funds": 320, "tickets": 2, "free_refresh": 1, "racket": "gilded_crest"}},
+    {"id": "ch3_s6", "chapter": 3, "stars": 6, "title": "职业新锐", "rewards": {"funds": 220, "tickets": 1, "free_refresh": 1}},
+    {"id": "ch3_s10", "chapter": 3, "stars": 10, "title": "赛场名帅", "rewards": {"funds": 300, "tickets": 2, "free_refresh": 1}},
+    {"id": "ch3_s15", "chapter": 3, "stars": 15, "title": "全国满星", "rewards": {"funds": 420, "tickets": 3, "free_refresh": 2}},
+    {"id": "ch4_s6", "chapter": 4, "stars": 6, "title": "世界舞台", "rewards": {"funds": 320, "tickets": 2, "free_refresh": 1}},
+    {"id": "ch4_s10", "chapter": 4, "stars": 10, "title": "名人堂常客", "rewards": {"funds": 440, "tickets": 3, "free_refresh": 2}},
+    {"id": "ch4_s15", "chapter": 4, "stars": 15, "title": "大满贯满星", "rewards": {"funds": 660, "tickets": 4, "free_refresh": 2, "racket": "apex_sovereign"}}
+  ],
+  "achievements": [
+    {"id": "ach_first_win", "title": "首战告捷", "description": "赢得任意 1 场正式主线关卡。", "metric": "cleared_count", "target": 1, "rewards": {"funds": 80, "tickets": 1}},
+    {"id": "ach_first_sweep", "title": "干脆利落", "description": "在正式关卡中打出 1 次 2:0 零封胜利。", "metric": "sweeps", "target": 1, "rewards": {"funds": 100, "tickets": 1}},
+    {"id": "ach_stars_15", "title": "星光初现", "description": "主线关卡累计点亮 15 颗星。", "metric": "total_stars", "target": 15, "rewards": {"funds": 160, "tickets": 1}},
+    {"id": "ach_stars_35", "title": "战术藏经阁", "description": "主线关卡累计点亮 35 颗星。", "metric": "total_stars", "target": 35, "rewards": {"funds": 280, "tickets": 2}},
+    {"id": "ach_stars_55", "title": "完美主义教练", "description": "主线关卡累计点亮 55 颗星。", "metric": "total_stars", "target": 55, "rewards": {"funds": 450, "tickets": 3}},
+    {"id": "ach_roster_6", "title": "板凳深度", "description": "名册拥有至少 6 名选手（解锁巡回杯赛轮换底气）。", "metric": "roster_count", "target": 6, "rewards": {"funds": 140, "tickets": 1}},
+    {"id": "ach_first_racket", "title": "工欲善其事", "description": "在装备工坊购置或获得至少 1 把球拍。", "metric": "rackets_owned", "target": 1, "rewards": {"funds": 100, "tickets": 0}},
+    {"id": "ach_dual_affix", "title": "双修宗师", "description": "为任意选手解锁第二个行为词条槽。", "metric": "dual_affix_count", "target": 1, "rewards": {"funds": 180, "tickets": 1}},
+    {"id": "ach_smash_230", "title": "破风重杀", "description": "单场正式比赛打出 ≥ 230 km/h 的杀球峰值。", "metric": "max_smash_kmh", "target": 230, "rewards": {"funds": 120, "tickets": 1}},
+    {"id": "ach_smash_265", "title": "音爆重炮", "description": "单场正式比赛打出 ≥ 265 km/h 的杀球峰值。", "metric": "max_smash_kmh", "target": 265, "rewards": {"funds": 220, "tickets": 2}},
+    {"id": "ach_low_ue", "title": "滴水不漏", "description": "赢得一局单打且己方非受迫失误（出界+下网）≤ 4。", "metric": "low_ue_wins", "target": 1, "rewards": {"funds": 150, "tickets": 1}},
+    {"id": "ach_streak_5", "title": "势如破竹", "description": "单局正式比赛中打出连续 5 分或以上的得分波。", "metric": "best_streak", "target": 5, "rewards": {"funds": 130, "tickets": 1}},
+    {"id": "ach_tactics_trinity", "title": "全能教头", "description": "使用攻、控、防三种战术分别赢得至少 3 场单打。", "metric": "tactics_min_wins", "target": 3, "rewards": {"funds": 240, "tickets": 2}},
+    {"id": "ach_cup_champ", "title": "杯赛捧杯", "description": "在任意级别的巡回杯赛中夺得冠军。", "metric": "cup_titles", "target": 1, "rewards": {"funds": 260, "tickets": 2}},
+    {"id": "ach_endless_5", "title": "无尽登顶", "description": "在无尽名人堂模式突破第 5 层。", "metric": "endless_best_floor", "target": 5, "rewards": {"funds": 380, "tickets": 3}},
+    {"id": "ach_no_legend_boss", "title": "平民传奇", "description": "不使用传奇品质选手击败最终首领关卡 c4_05。", "metric": "no_legend_c4_05", "target": 1, "rewards": {"funds": 500, "tickets": 4}}
+  ],
+  "cups": [
+    {
+      "id": "cup_c1",
+      "name": "地区青训杯",
+      "subtitle": "3 轮车轮淘汰赛 · 考验 6 人轮换与基本功",
+      "unlock_stage": "c1_05",
+      "min_roster": 6,
+      "base_level": 4,
+      "stage_index_scale": 4,
+      "final_bo3": false,
+      "rewards": {
+        "round1_exit": {"funds": 80, "tickets": 0, "xp": 28},
+        "round2_exit": {"funds": 160, "tickets": 1, "xp": 48},
+        "runner_up": {"funds": 240, "tickets": 1, "xp": 66},
+        "champion": {"funds": 380, "tickets": 2, "xp": 90}
+      }
+    },
+    {
+      "id": "cup_c2",
+      "name": "城市大师杯",
+      "subtitle": "3 轮车轮淘汰赛 · 节奏与拉吊的对决",
+      "unlock_stage": "c2_05",
+      "min_roster": 6,
+      "base_level": 9,
+      "stage_index_scale": 9,
+      "final_bo3": false,
+      "rewards": {
+        "round1_exit": {"funds": 110, "tickets": 0, "xp": 38},
+        "round2_exit": {"funds": 220, "tickets": 1, "xp": 62},
+        "runner_up": {"funds": 340, "tickets": 2, "xp": 86},
+        "champion": {"funds": 540, "tickets": 3, "xp": 115}
+      }
+    },
+    {
+      "id": "cup_c3",
+      "name": "全国锦标赛",
+      "subtitle": "3 轮车轮淘汰赛 · 决赛决胜场采用 Bo3",
+      "unlock_stage": "c3_05",
+      "min_roster": 6,
+      "base_level": 13,
+      "stage_index_scale": 14,
+      "final_bo3": true,
+      "rewards": {
+        "round1_exit": {"funds": 150, "tickets": 1, "xp": 50},
+        "round2_exit": {"funds": 300, "tickets": 1, "xp": 82},
+        "runner_up": {"funds": 460, "tickets": 2, "xp": 115},
+        "champion": {"funds": 740, "tickets": 3, "xp": 150}
+      }
+    },
+    {
+      "id": "cup_c4",
+      "name": "世界总决赛杯",
+      "subtitle": "3 轮巅峰车轮赛 · 首次夺冠获赠传奇限定拍「名人堂·苍穹」",
+      "unlock_stage": "c4_05",
+      "min_roster": 6,
+      "base_level": 24,
+      "stage_index_scale": 18,
+      "final_bo3": true,
+      "first_champion_racket": "apex_sovereign",
+      "rewards": {
+        "round1_exit": {"funds": 200, "tickets": 1, "xp": 75},
+        "round2_exit": {"funds": 420, "tickets": 2, "xp": 120},
+        "runner_up": {"funds": 660, "tickets": 2, "xp": 165},
+        "champion": {"funds": 1050, "tickets": 4, "xp": 220}
+      }
+    }
+  ],
+  "cup_buffs": [
+    {"key": "physio_reset", "name": "紧急理疗", "tag": "轮换", "description": "立即解除当前所有休整中选手的轮换锁定，下一轮全员可自由出战。"},
+    {"key": "serve_mastery", "name": "精密发球", "tag": "发球", "description": "本次杯赛后续场次中，发球落点变化更丰富且显式发球策略收益提升。"},
+    {"key": "receive_sharp", "name": "接发抢先", "tag": "接发", "description": "本次杯赛后续场次中，接发第一拍的网前抢点与平抽扑击倾向增强。"},
+    {"key": "clutch_nerves", "name": "大心脏动员", "tag": "心态", "description": "本次杯赛后续场次中，全队在关键分与落后局面下的压力波动降低。"},
+    {"key": "scout_dossier", "name": "加急球探简报", "tag": "研究", "description": "本次杯赛后续场次中，己方学习型选手获得额外 1 层赛场研究（上限仍为 2 层）。"},
+    {"key": "stamina_gel", "name": "赛间体能补给", "tag": "体能", "description": "本次杯赛后续场次中，全队低体力衰减曲线更平缓，多拍续航更稳。"},
+    {"key": "net_pressure", "name": "网前封锁线", "tag": "前场", "description": "本次杯赛后续场次中，前场可控球更积极搓放与吊球施压。"},
+    {"key": "baseline_wall", "name": "底线纵深", "tag": "后场", "description": "本次杯赛后续场次中，后场高远与平抽落点更深、更具压制力。"}
+  ],
+  "endless_themes": [
+    {"key": "net_swarm", "name": "网前围猎队", "modifier": "net_arena", "archetypes": ["fox", "fox", "student"], "affix": "net_hunter"},
+    {"key": "iron_marathon", "name": "铁壁长征队", "modifier": "marathon_court", "archetypes": ["wall", "wall", "student"], "affix": "deep_press"},
+    {"key": "thunder_blitz", "name": "重炮突袭队", "modifier": "early_crunch", "archetypes": ["rusher", "ace", "fox"], "affix": "slow_starter"},
+    {"key": "mind_chess", "name": "学院博弈队", "modifier": "early_crunch", "archetypes": ["student", "professor", "wall"], "affix": "wide_move"},
+    {"key": "speed_vortex", "name": "疾风旋涡队", "modifier": "net_arena", "archetypes": ["fox", "ace", "rusher"], "affix": "serve_variation"},
+    {"key": "hall_allstars", "name": "名人堂全明星", "modifier": "decider_bo3", "archetypes": ["ace", "professor", "wall"], "affix": "deficit_focus"}
+  ],
+  "archetypes": {
+    "rookie": {"name": "青训队员", "type": "steady", "tactic": "control", "attributes": {"power": 27, "speed": 29, "stamina": 31, "technique": 28, "anticipation": 29, "composure": 28}},
+    "rusher": {"name": "重炮手", "type": "attack", "tactic": "attack", "attributes": {"power": 40, "speed": 31, "stamina": 27, "technique": 27, "anticipation": 26, "composure": 27}},
+    "wall": {"name": "防守专家", "type": "steady", "tactic": "counter", "attributes": {"power": 25, "speed": 31, "stamina": 39, "technique": 30, "anticipation": 36, "composure": 35}},
+    "fox": {"name": "节奏手", "type": "agile", "tactic": "control", "attributes": {"power": 28, "speed": 41, "stamina": 33, "technique": 36, "anticipation": 35, "composure": 28}},
+    "student": {"name": "学院派", "type": "learning", "tactic": "control", "attributes": {"power": 28, "speed": 32, "stamina": 31, "technique": 36, "anticipation": 36, "composure": 31}},
+    "ace": {"name": "王牌", "type": "attack", "tactic": "attack", "attributes": {"power": 43, "speed": 38, "stamina": 35, "technique": 37, "anticipation": 34, "composure": 36}},
+    "professor": {"name": "战术大师", "type": "learning", "tactic": "control", "attributes": {"power": 34, "speed": 38, "stamina": 35, "technique": 44, "anticipation": 43, "composure": 41}}
+  },
+  "names": [
+    "林岚", "顾川", "苏禾", "陆遥", "江澄", "沈星", "唐宁", "夏羽", "秦川", "白露",
+    "叶青", "程野", "安澜", "莫言", "许舟", "温宁", "凌风", "乔安", "闻溪", "周岚",
+    "韩旭", "季夏", "方知", "余杭", "裴然", "宋乔", "贺川", "简宁", "阮风", "谢遥"
+  ],
+  "legend_names": [
+    "贝利", "马拉多纳", "贝肯鲍尔", "克鲁伊夫", "齐达内", "罗纳尔多", "罗纳尔迪尼奥", "梅西",
+    "乔丹", "科比", "詹姆斯", "贾巴尔", "张伯伦", "拉塞尔", "魔术师约翰逊",
+    "费德勒", "纳达尔", "德约科维奇", "桑普拉斯", "格拉芙", "小威廉姆斯",
+    "博尔特", "欧文斯", "刘易斯", "基普乔格", "贝克勒", "布勃卡",
+    "菲尔普斯", "施皮茨", "索普", "波波夫",
+    "阿里", "泰森", "梅威瑟", "帕奎奥",
+    "李宁", "拜尔斯", "科马内奇", "内村航平",
+    "郎平", "基拉里", "邓亚萍", "刘国梁", "瓦尔德内尔", "张怡宁", "马龙", "孔令辉", "王楠",
+    "林丹", "李宗伟", "谌龙", "张宁", "陶菲克", "皮特·盖德", "赵剑华", "杨阳", "傅海峰", "蔡赟", "高崚", "张军",
+    "高敏", "伏明霞", "郭晶晶", "吴敏霞", "田亮", "熊倪",
+    "占旭刚", "吕小军", "张国政", "陈镜开",
+    "舒马赫", "塞纳", "汉密尔顿",
+    "伍兹", "尼克劳斯", "奥沙利文", "亨得利", "贝比·鲁斯", "布雷迪", "蒙塔纳",
+    "埃迪·默克斯", "王濛", "肖恩·怀特", "武大靖", "杨扬", "托尼·霍克", "山下泰裕", "卡列林", "栾菊杰"
+  ],
+  "economy": {
+    "starting_funds": 360,
+    "starting_tickets": 3,
+    "roster_cap": 15,
+    "refresh_cost": 60,
+    "points_per_level": 4,
+    "starting_level_cap": 3,
+    "scout_slots": 3
+  },
+  "stages": [
+    {"id": "c1_01", "chapter": 1, "order": 1, "kind": "tutorial", "title": "第一次挥拍", "subtitle": "熟悉阵容与战术", "opponents": [{"name": "青训甲", "archetype": "rookie", "level": 1, "tactic": "control"}, {"name": "青训乙", "archetype": "rookie", "level": 1, "tactic": "control"}, {"name": "青训丙", "archetype": "rookie", "level": 1, "tactic": "control"}], "first_reward": {"funds": 120, "tickets": 1}, "repeat_reward": {"funds": 26, "tickets": 0, "xp": 14}, "xp": 42, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "sweep", "label": "以 2:0 零封对手", "type": "sweep"}, {"id": "streak", "label": "单局打出 ≥ 4 连得分", "type": "min_streak", "value": 4}]},
+    {"id": "c1_02", "chapter": 1, "order": 2, "kind": "normal", "title": "社区擂台", "subtitle": "用调动破解直线进攻", "opponents": [{"name": "陈拓", "archetype": "rusher", "level": 1, "tactic": "attack"}, {"name": "方原", "archetype": "rookie", "level": 2, "tactic": "control"}, {"name": "周屿", "archetype": "wall", "level": 1, "tactic": "counter"}], "first_reward": {"funds": 135, "tickets": 1}, "repeat_reward": {"funds": 28, "tickets": 0, "xp": 14}, "xp": 46, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "low_ue", "label": "己方单局平均非受迫失误 ≤ 7", "type": "max_avg_ue", "value": 7}, {"id": "sweep", "label": "以 2:0 零封对手", "type": "sweep"}]},
+    {"id": "c1_03", "chapter": 1, "order": 3, "kind": "training", "title": "多拍训练", "subtitle": "学习型选手的研究场", "opponents": [{"name": "陪练甲", "archetype": "wall", "level": 2, "tactic": "counter"}, {"name": "陪练乙", "archetype": "fox", "level": 2, "tactic": "control"}, {"name": "陪练丙", "archetype": "student", "level": 2, "tactic": "control"}], "first_reward": {"funds": 145, "tickets": 1}, "repeat_reward": {"funds": 35, "tickets": 1, "xp": 17}, "xp": 48, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "long_rally", "label": "单局出现长回合且长回合胜率 ≥ 50%", "type": "min_long_rally_wr", "value": 0.5}, {"id": "min_stamina", "label": "己方全场最低体力 ≥ 20", "type": "min_stamina", "value": 20}]},
+    {"id": "c1_04", "chapter": 1, "order": 4, "kind": "elite", "title": "速度的考题", "subtitle": "精英 · 不要被节奏带走", "opponents": [{"name": "陆飞", "archetype": "fox", "level": 3, "tactic": "control"}, {"name": "顾北", "archetype": "rusher", "level": 3, "tactic": "attack"}, {"name": "许坚", "archetype": "wall", "level": 3, "tactic": "counter"}], "first_reward": {"funds": 175, "tickets": 2}, "repeat_reward": {"funds": 34, "tickets": 0, "xp": 17}, "xp": 54, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "sweep", "label": "以 2:0 零封对手", "type": "sweep"}, {"id": "smash", "label": "单场杀球峰值 ≥ 205 km/h", "type": "min_smash_kmh", "value": 205}]},
+    {"id": "c1_05", "chapter": 1, "order": 5, "kind": "boss", "title": "区队选拔", "subtitle": "章节首领 · 青训总教头", "modifier": "decider_bo3", "opponents": [{"name": "程野", "archetype": "student", "level": 4, "tactic": "control"}, {"name": "岳阳", "archetype": "wall", "level": 4, "tactic": "counter"}, {"name": "韩旭", "archetype": "ace", "level": 4, "tactic": "attack"}], "first_reward": {"funds": 220, "tickets": 2}, "repeat_reward": {"funds": 40, "tickets": 0, "xp": 20}, "xp": 64, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "no_legend", "label": "不使用传奇品质选手获胜", "type": "no_legend"}, {"id": "sweep", "label": "以 2:0 零封对手", "type": "sweep"}]},
+    {"id": "c2_01", "chapter": 2, "order": 1, "kind": "normal", "title": "城市公开赛", "subtitle": "对手开始针对你的站位", "opponents": [{"name": "叶青", "archetype": "rusher", "level": 5, "tactic": "attack"}, {"name": "闻溪", "archetype": "fox", "level": 5, "tactic": "control"}, {"name": "乔安", "archetype": "wall", "level": 5, "tactic": "counter"}], "first_reward": {"funds": 190, "tickets": 1}, "repeat_reward": {"funds": 38, "tickets": 0, "xp": 19}, "xp": 58, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "low_ue", "label": "己方单局平均非受迫失误 ≤ 6.5", "type": "max_avg_ue", "value": 6.5}, {"id": "streak", "label": "单局打出 ≥ 4 连得分", "type": "min_streak", "value": 4}]},
+    {"id": "c2_02", "chapter": 2, "order": 2, "kind": "training", "title": "战术复盘", "subtitle": "用失败换来的研究突破瓶颈", "opponents": [{"name": "研究员甲", "archetype": "rookie", "level": 2, "tactic": "control"}, {"name": "研究员乙", "archetype": "wall", "level": 2, "tactic": "counter"}, {"name": "研究员丙", "archetype": "fox", "level": 2, "tactic": "control"}], "first_reward": {"funds": 205, "tickets": 1}, "repeat_reward": {"funds": 40, "tickets": 1, "xp": 20}, "xp": 62, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "sweep", "label": "以 2:0 零封对手", "type": "sweep"}, {"id": "manual_plan", "label": "全队使用非自动发接发策略获胜", "type": "manual_plan"}]},
+    {"id": "c2_03", "chapter": 2, "order": 3, "kind": "normal", "title": "逆风球场", "subtitle": "长回合会惩罚错误的体能分配", "modifier": "marathon_court", "opponents": [{"name": "温宁", "archetype": "wall", "level": 7, "tactic": "counter", "affix": "deep_press", "instruction": "deep_stamina"}, {"name": "莫言", "archetype": "wall", "level": 7, "tactic": "counter", "affix": "deep_press", "instruction": "deep_stamina"}, {"name": "余杭", "archetype": "rusher", "level": 7, "tactic": "attack"}], "first_reward": {"funds": 220, "tickets": 1}, "repeat_reward": {"funds": 42, "tickets": 0, "xp": 21}, "xp": 66, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "min_stamina", "label": "己方全场最低体力 ≥ 18", "type": "min_stamina", "value": 18}, {"id": "long_rally", "label": "单局出现长回合且长回合胜率 ≥ 50%", "type": "min_long_rally_wr", "value": 0.5}]},
+    {"id": "c2_04", "chapter": 2, "order": 4, "kind": "elite", "title": "双打式压迫", "subtitle": "精英 · 两名节奏手连续施压", "modifier": "net_arena", "opponents": [{"name": "季夏", "archetype": "fox", "level": 8, "tactic": "control", "affix": "net_hunter", "instruction": "front_control"}, {"name": "简宁", "archetype": "fox", "level": 8, "tactic": "control", "affix": "net_hunter", "instruction": "front_control"}, {"name": "谢遥", "archetype": "ace", "level": 8, "tactic": "attack"}], "first_reward": {"funds": 250, "tickets": 2}, "repeat_reward": {"funds": 45, "tickets": 0, "xp": 22}, "xp": 72, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "sweep", "label": "以 2:0 零封对手", "type": "sweep"}, {"id": "smash", "label": "单场杀球峰值 ≥ 220 km/h", "type": "min_smash_kmh", "value": 220}]},
+    {"id": "c2_05", "chapter": 2, "order": 5, "kind": "boss", "title": "城市冠军赛", "subtitle": "章节首领 · 全面型王牌", "modifier": "decider_bo3", "opponents": [{"name": "季川", "archetype": "student", "level": 9, "tactic": "control"}, {"name": "白露", "archetype": "wall", "level": 9, "tactic": "counter"}, {"name": "秦川", "archetype": "ace", "level": 10, "tactic": "attack"}], "first_reward": {"funds": 310, "tickets": 2}, "repeat_reward": {"funds": 52, "tickets": 0, "xp": 25}, "xp": 82, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "no_legend", "label": "不使用传奇品质选手获胜", "type": "no_legend"}, {"id": "low_ue", "label": "己方单局平均非受迫失误 ≤ 6", "type": "max_avg_ue", "value": 6}]},
+    {"id": "c3_01", "chapter": 3, "order": 1, "kind": "normal", "title": "职业资格赛", "subtitle": "稳定执行比奇招更重要", "opponents": [{"name": "裴然", "archetype": "student", "level": 9, "tactic": "control"}, {"name": "顾川", "archetype": "rusher", "level": 9, "tactic": "attack"}, {"name": "沈星", "archetype": "fox", "level": 9, "tactic": "control"}], "first_reward": {"funds": 260, "tickets": 1}, "repeat_reward": {"funds": 48, "tickets": 0, "xp": 24}, "xp": 76, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "low_ue", "label": "己方单局平均非受迫失误 ≤ 6", "type": "max_avg_ue", "value": 6}, {"id": "streak", "label": "单局打出 ≥ 5 连得分", "type": "min_streak", "value": 5}]},
+    {"id": "c3_02", "chapter": 3, "order": 2, "kind": "training", "title": "封闭集训", "subtitle": "为最终章积累最后的成长资源", "opponents": [{"name": "教官甲", "archetype": "rookie", "level": 8, "tactic": "control"}, {"name": "教官乙", "archetype": "wall", "level": 8, "tactic": "counter"}, {"name": "教官丙", "archetype": "fox", "level": 8, "tactic": "control"}], "first_reward": {"funds": 280, "tickets": 2}, "repeat_reward": {"funds": 52, "tickets": 1, "xp": 26}, "xp": 78, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "sweep", "label": "以 2:0 零封对手", "type": "sweep"}, {"id": "manual_plan", "label": "全队使用非自动发接发策略获胜", "type": "manual_plan"}]},
+    {"id": "c3_03", "chapter": 3, "order": 3, "kind": "normal", "title": "高压半决赛", "subtitle": "关键分的决策会被放大", "modifier": "early_crunch", "opponents": [{"name": "安澜", "archetype": "wall", "level": 10, "tactic": "counter"}, {"name": "唐宁", "archetype": "rusher", "level": 10, "tactic": "attack"}, {"name": "程野", "archetype": "ace", "level": 11, "tactic": "attack"}], "first_reward": {"funds": 300, "tickets": 1}, "repeat_reward": {"funds": 54, "tickets": 0, "xp": 27}, "xp": 82, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "crunch_win", "label": "赢下一局胶着对抗（至少一方得分 ≥ 18）", "type": "crunch_win"}, {"id": "sweep", "label": "以 2:0 零封对手", "type": "sweep"}]},
+    {"id": "c3_04", "chapter": 3, "order": 4, "kind": "elite", "title": "冠军试炼", "subtitle": "精英 · 三位不同风格的职业选手", "opponents": [{"name": "苏禾", "archetype": "fox", "level": 11, "tactic": "control"}, {"name": "周岚", "archetype": "student", "level": 11, "tactic": "control"}, {"name": "陆遥", "archetype": "ace", "level": 12, "tactic": "attack"}], "first_reward": {"funds": 340, "tickets": 2}, "repeat_reward": {"funds": 58, "tickets": 0, "xp": 29}, "xp": 88, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "smash", "label": "单场杀球峰值 ≥ 235 km/h", "type": "min_smash_kmh", "value": 235}, {"id": "no_legend", "label": "不使用传奇品质选手获胜", "type": "no_legend"}]},
+    {"id": "c3_05", "chapter": 3, "order": 5, "kind": "boss", "title": "全国总决赛", "subtitle": "章节首领 · 战术大师", "modifier": "decider_bo3", "opponents": [{"name": "林岚", "archetype": "ace", "level": 12, "tactic": "attack"}, {"name": "江澄", "archetype": "wall", "level": 12, "tactic": "counter"}, {"name": "顾川", "archetype": "professor", "level": 13, "tactic": "control"}], "first_reward": {"funds": 500, "tickets": 3}, "repeat_reward": {"funds": 70, "tickets": 1, "xp": 34}, "xp": 100, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "no_legend", "label": "不使用传奇品质选手获胜", "type": "no_legend"}, {"id": "sweep", "label": "以 2:0 零封对手", "type": "sweep"}]},
+    {"id": "c4_01", "chapter": 4, "order": 1, "kind": "elite", "title": "世界巡回赛", "subtitle": "世界级 · 每一拍都考验极限覆盖", "opponents": [{"name": "叶青", "archetype": "rusher", "level": 20, "tactic": "attack"}, {"name": "闻溪", "archetype": "fox", "level": 21, "tactic": "control"}, {"name": "乔安", "archetype": "wall", "level": 20, "tactic": "counter"}], "first_reward": {"funds": 380, "tickets": 2}, "repeat_reward": {"funds": 80, "tickets": 1, "xp": 45}, "xp": 120, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "low_ue", "label": "己方单局平均非受迫失误 ≤ 5.5", "type": "max_avg_ue", "value": 5.5}, {"id": "smash", "label": "单场杀球峰值 ≥ 245 km/h", "type": "min_smash_kmh", "value": 245}]},
+    {"id": "c4_02", "chapter": 4, "order": 2, "kind": "elite", "title": "名人堂试炼", "subtitle": "世界级 · 三位传奇风格轮番施压", "modifier": "early_crunch", "opponents": [{"name": "白露", "archetype": "ace", "level": 23, "tactic": "attack"}, {"name": "程野", "archetype": "professor", "level": 24, "tactic": "control"}, {"name": "温宁", "archetype": "wall", "level": 23, "tactic": "counter"}], "first_reward": {"funds": 440, "tickets": 2}, "repeat_reward": {"funds": 90, "tickets": 1, "xp": 50}, "xp": 135, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "streak", "label": "单局打出 ≥ 5 连得分", "type": "min_streak", "value": 5}, {"id": "crunch_win", "label": "赢下一局胶着对抗（至少一方得分 ≥ 18）", "type": "crunch_win"}]},
+    {"id": "c4_03", "chapter": 4, "order": 3, "kind": "elite", "title": "极速攻防", "subtitle": "世界级 · 不容喘息的节奏与防守", "modifier": "net_arena", "opponents": [{"name": "陆遥", "archetype": "fox", "level": 25, "tactic": "control", "affix": "net_hunter"}, {"name": "秦川", "archetype": "ace", "level": 25, "tactic": "attack"}, {"name": "江澄", "archetype": "wall", "level": 25, "tactic": "counter"}], "first_reward": {"funds": 520, "tickets": 3}, "repeat_reward": {"funds": 100, "tickets": 1, "xp": 55}, "xp": 155, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "sweep", "label": "以 2:0 零封对手", "type": "sweep"}, {"id": "smash", "label": "单场杀球峰值 ≥ 255 km/h", "type": "min_smash_kmh", "value": 255}]},
+    {"id": "c4_04", "chapter": 4, "order": 4, "kind": "elite", "title": "传奇车轮战", "subtitle": "名人堂 · 针对阵容弱点的连续压迫", "modifier": "marathon_court", "opponents": [{"name": "顾川", "archetype": "professor", "level": 27, "tactic": "control", "affix": "wide_move"}, {"name": "苏禾", "archetype": "fox", "level": 28, "tactic": "control", "affix": "deep_press"}, {"name": "林岚", "archetype": "ace", "level": 28, "tactic": "attack"}], "first_reward": {"funds": 650, "tickets": 3}, "repeat_reward": {"funds": 115, "tickets": 2, "xp": 62}, "xp": 180, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "long_rally", "label": "单局出现长回合且长回合胜率 ≥ 50%", "type": "min_long_rally_wr", "value": 0.5}, {"id": "min_stamina", "label": "己方全场最低体力 ≥ 15", "type": "min_stamina", "value": 15}]},
+    {"id": "c4_05", "chapter": 4, "order": 5, "kind": "boss", "title": "世界之巅", "subtitle": "最终首领 · 全员满级的世界全明星", "modifier": "decider_bo3", "opponents": [{"name": "林岚", "archetype": "ace", "level": 30, "tactic": "attack"}, {"name": "顾川", "archetype": "professor", "level": 30, "tactic": "control"}, {"name": "江澄", "archetype": "wall", "level": 30, "tactic": "counter"}], "first_reward": {"funds": 900, "tickets": 4}, "repeat_reward": {"funds": 140, "tickets": 2, "xp": 75}, "xp": 220, "challenges": [{"id": "win", "label": "赢得本关团体赛", "type": "win"}, {"id": "no_legend", "label": "不使用传奇品质选手获胜", "type": "no_legend"}, {"id": "sweep", "label": "以 2:0 零封对手", "type": "sweep"}]}
+  ]
+}

@@ -83,6 +83,17 @@ SWING_SPEED_FACTOR: float = 0.08
 RECOVERY_SPEED_FACTOR: float = 0.24
 MAX_RALLY_SHOTS: int = 200
 
+# Smash windup & contact-height power curve:
+# Smashes require an explicit preparation/windup window before contact and
+# lose power when struck rushed or from lower/mid-height contact points.
+SMASH_WINDUP_TIME: float = 0.10
+SMASH_WINDUP_MIN_RATIO: float = 0.45
+SMASH_WINDUP_SPEED_FLOOR: float = 0.72
+SMASH_WINDUP_NOISE_COEFF: float = 0.25
+SMASH_MIN_NET_MARGIN: float = 0.25
+SMASH_FULL_POWER_Y: float = 2.50
+SMASH_LOW_HEIGHT_SPEED_FLOOR: float = 0.68
+
 # Racket face-angle physics (face_angle in degrees, + = open/lofted, - = closed/flat).
 # Clearance-mode shots steer their net crossing margin toward the target clearance.
 FACE_OPEN_CLEARANCE_GAIN_M: float = 0.42  # extra net clearance at +45 deg
@@ -93,6 +104,14 @@ FACE_FIXED_ANGLE_GAIN_DEG: float = 10.0  # elevation bias at +/-45 deg
 FACE_FIXED_CLEARANCE_FLOOR_M: float = 0.50  # closed fixed shots still stay safely over the net
 # Off-square contact is less forgiving: landing sigma grows with |face_angle|.
 FACE_NOISE_COEFF: float = 0.30  # extra sigma at |face_angle| = 45 deg
+
+# Target-apex CLEAR solving: when a bot requests a specific apex height, search
+# the launch elevation that peaks near it while keeping a safe margin over the net.
+APEX_MIN_NET_CLEARANCE_M: float = 0.50
+APEX_LANDING_TOL_M: float = 0.15
+APEX_ANGLE_SCAN_STEPS: int = 6
+APEX_ANGLE_REFINE_STEPS: int = 10
+APEX_ANGLE_MIN_FLOOR_DEG: float = 5.0
 
 
 @dataclass(frozen=True)
@@ -137,8 +156,8 @@ SHOT_SPECS: dict[ShotType, ShotSpec] = {
     ShotType.SMASH: ShotSpec(
         mode="clearance",
         default_angle_deg=-8.0,
-        min_net_clearance=0.12,
-        v_max=85.0,
+        min_net_clearance=0.15,
+        v_max=72.0,
         stamina_cost=8.0,
         recovery_time=0.50,
         sigma_base=0.22,
@@ -225,6 +244,8 @@ class ShotSolution:
     landing_dist: float
     net_cross_y: Optional[float]
     face_angle: float = 0.0
+    apex_y: Optional[float] = None
+    target_apex_m: Optional[float] = None
 
 
 @dataclass
@@ -241,9 +262,19 @@ class PlayerState:
     state: int = STATE_SERVE_READY
     recovery_left: float = 0.0
     recovery_total: float = 0.0
+    windup_left: float = 0.0
+    windup_total: float = 0.0
     swing_progress: float = 0.0
 
+    def start_windup(self, windup_time: float) -> None:
+        self.windup_total = max(windup_time, DT)
+        self.windup_left = self.windup_total
+        self.state = STATE_SWING
+        self.swing_progress = 0.0
+
     def trigger_swing(self, recovery_time: float) -> None:
+        self.windup_left = 0.0
+        self.windup_total = 0.0
         self.recovery_total = max(recovery_time, 0.05)
         self.recovery_left = self.recovery_total
         self.state = STATE_SWING
@@ -259,6 +290,8 @@ class PlayerState:
         self.state = STATE_SERVE_READY
         self.recovery_left = 0.0
         self.recovery_total = 0.0
+        self.windup_left = 0.0
+        self.windup_total = 0.0
         self.swing_progress = 0.0
 
 
@@ -395,13 +428,14 @@ def simulate_landing_dist(
     d_net: Optional[float] = None,
     dt: float = DT,
     max_steps: int = 1200,
-) -> Tuple[float, Optional[float]]:
+) -> Tuple[float, Optional[float], float]:
     """2D vertical-plane RK4 simulation matching the 3D integrator exactly.
 
-    Returns (landing_horizontal_dist, height_at_d_net_or_None).
+    Returns (landing_horizontal_dist, height_at_d_net_or_None, peak_height).
     """
     d = 0.0
     y = y0
+    peak_y = y0
     vd = v0 * math.cos(theta_rad)
     vy = v0 * math.sin(theta_rad)
     half = 0.5 * dt
@@ -444,6 +478,8 @@ def simulate_landing_dist(
         y += sixth * (vy + 2.0 * (v2y + v3y) + v4y)
         vd += sixth * (k1_ad + 2.0 * (k2_ad + k3_ad) + k4_ad)
         vy += sixth * (k1_ay + 2.0 * (k2_ay + k3_ay) + k4_ay)
+        if y > peak_y:
+            peak_y = y
 
         if y_cross is None and d_net is not None and prev_d <= d_net <= d:
             span = d - prev_d
@@ -458,9 +494,9 @@ def simulate_landing_dist(
                 span = d - prev_d
                 t_net = (d_net - prev_d) / span if span > 1e-12 else 0.0
                 y_cross = prev_y + t_net * (y - prev_y)
-            return (d_land, y_cross)
+            return (d_land, y_cross, peak_y)
 
-    return (d, y_cross)
+    return (d, y_cross, peak_y)
 
 
 def _bisect_speed_for_angle(
@@ -472,43 +508,151 @@ def _bisect_speed_for_angle(
     v_min: float = 0.5,
     max_iter: int = 24,
     tol: float = 0.01,
-) -> Tuple[float, float, Optional[float], bool]:
+) -> Tuple[float, float, Optional[float], float, bool]:
     """Bisect launch speed v0 in [v_min, v_max] to land at target_dist.
 
-    Returns (v0, landing_dist, y_cross, reached_target).
+    Returns (v0, landing_dist, y_cross, peak_y, reached_target).
     """
-    d_low, y_low = simulate_landing_dist(y0, v_min, theta_rad, d_net)
+    d_low, y_low, peak_low = simulate_landing_dist(y0, v_min, theta_rad, d_net)
     if d_low >= target_dist:
-        return (v_min, d_low, y_low, abs(d_low - target_dist) <= 0.15)
+        return (v_min, d_low, y_low, peak_low, abs(d_low - target_dist) <= 0.15)
 
-    d_high, y_high = simulate_landing_dist(y0, v_max, theta_rad, d_net)
+    d_high, y_high, peak_high = simulate_landing_dist(y0, v_max, theta_rad, d_net)
     if d_high < target_dist:
-        return (v_max, d_high, y_high, False)
+        return (v_max, d_high, y_high, peak_high, False)
 
     lo = v_min
     hi = v_max
     best_v = v_max
     best_d = d_high
     best_y = y_high
+    best_peak = peak_high
     best_err = abs(d_high - target_dist)
 
     for _ in range(max_iter):
         mid = 0.5 * (lo + hi)
-        d_mid, y_mid = simulate_landing_dist(y0, mid, theta_rad, d_net)
+        d_mid, y_mid, peak_mid = simulate_landing_dist(y0, mid, theta_rad, d_net)
         err = abs(d_mid - target_dist)
         if err < best_err:
             best_v = mid
             best_d = d_mid
             best_y = y_mid
+            best_peak = peak_mid
             best_err = err
         if err < tol:
-            return (mid, d_mid, y_mid, True)
+            return (mid, d_mid, y_mid, peak_mid, True)
         if d_mid < target_dist:
             lo = mid
         else:
             hi = mid
 
-    return (best_v, best_d, best_y, best_err <= 0.15)
+    return (best_v, best_d, best_y, best_peak, best_err <= 0.15)
+
+
+def _solve_fixed_target_apex(
+    y0: float,
+    target_dist: float,
+    target_apex: float,
+    spec: ShotSpec,
+    v_max: float,
+    d_net: Optional[float],
+    y_net_ref: float,
+    crosses_net: bool,
+) -> Tuple[float, float, float, Optional[float], float]:
+    """Search launch elevation so the trajectory peaks near target_apex.
+
+    For a fixed landing distance the apex grows monotonically with launch angle,
+    so a coarse angle scan brackets the target and bisection refines it. Every
+    candidate must land within APEX_LANDING_TOL_M and clear the net safely.
+
+    Returns (angle_deg, v0, landing_dist, y_cross, peak_y).
+    """
+    # Mid-high clears need much flatter launch angles than the legacy fixed-angle
+    # CLEAR baseline, so the apex search may go below spec.angle_min_deg.
+    a_min = min(spec.angle_min_deg, APEX_ANGLE_MIN_FLOOR_DEG)
+    a_max = spec.angle_max_deg
+    net_floor = y_net_ref + min(spec.min_net_clearance, APEX_MIN_NET_CLEARANCE_M)
+
+    def score(
+        d_land: float,
+        y_cross: Optional[float],
+        peak: float,
+        reached: bool,
+    ) -> float:
+        land_err = abs(d_land - target_dist)
+        total = abs(peak - target_apex) + land_err * 2.0
+        if not reached or land_err > APEX_LANDING_TOL_M:
+            total += 50.0 + land_err * 10.0
+        if crosses_net and (y_cross is None or y_cross < net_floor):
+            short = net_floor - (y_cross if y_cross is not None else -10.0)
+            total += 100.0 + short * 10.0
+        return total
+
+    def is_feasible(d_land: float, y_cross: Optional[float], reached: bool) -> bool:
+        if not reached or abs(d_land - target_dist) > APEX_LANDING_TOL_M:
+            return False
+        if crosses_net and (y_cross is None or y_cross < net_floor):
+            return False
+        return True
+
+    best: Optional[Tuple[float, float, float, float, Optional[float], float]] = None
+    samples: list[Tuple[float, float, float, Optional[float], float, bool]] = []
+    bracket: Optional[Tuple[float, float]] = None
+    prev_feasible: Optional[Tuple[float, float]] = None
+
+    for i in range(APEX_ANGLE_SCAN_STEPS + 1):
+        deg = a_min + (a_max - a_min) * (i / APEX_ANGLE_SCAN_STEPS)
+        v0, d_land, y_cross, peak, reached = _bisect_speed_for_angle(
+            y0, target_dist, math.radians(deg), v_max, d_net, max_iter=14, tol=0.02
+        )
+        samples.append((deg, v0, d_land, y_cross, peak, reached))
+        if is_feasible(d_land, y_cross, reached):
+            s = score(d_land, y_cross, peak, reached)
+            if best is None or s < best[0]:
+                best = (s, deg, v0, d_land, y_cross, peak)
+            if (
+                prev_feasible is not None
+                and (prev_feasible[1] - target_apex) * (peak - target_apex) <= 0.0
+            ):
+                bracket = (prev_feasible[0], deg)
+                break
+            prev_feasible = (deg, peak)
+        else:
+            prev_feasible = None
+
+    if bracket is not None:
+        lo_deg, hi_deg = bracket
+        for _ in range(APEX_ANGLE_REFINE_STEPS):
+            mid_deg = 0.5 * (lo_deg + hi_deg)
+            v0, d_land, y_cross, peak, reached = _bisect_speed_for_angle(
+                y0, target_dist, math.radians(mid_deg), v_max, d_net, max_iter=18, tol=0.01
+            )
+            if is_feasible(d_land, y_cross, reached):
+                s = score(d_land, y_cross, peak, reached)
+                if best is None or s < best[0]:
+                    best = (s, mid_deg, v0, d_land, y_cross, peak)
+                if abs(peak - target_apex) <= 0.015:
+                    break
+                if peak < target_apex:
+                    lo_deg = mid_deg
+                else:
+                    hi_deg = mid_deg
+            else:
+                if peak < target_apex:
+                    lo_deg = mid_deg
+                else:
+                    hi_deg = mid_deg
+
+    if best is None:
+        fallback = min(
+            samples,
+            key=lambda item: score(item[2], item[3], item[4], item[5]),
+        )
+        deg, v0, d_land, y_cross, peak, _reached = fallback
+        return (deg, v0, d_land, y_cross, peak)
+
+    _, deg, v0, d_land, y_cross, peak = best
+    return (deg, v0, d_land, y_cross, peak)
 
 
 def compute_hit_deviations(
@@ -588,6 +732,8 @@ def solve_shot_velocity(
     rng: Optional[random.Random] = None,
     noise_enabled: bool = True,
     face_angle: float = 0.0,
+    target_apex_m: Optional[float] = None,
+    windup_ratio: float = 1.0,
 ) -> ShotSolution:
     """Solve 3D initial velocity via 2D RK4 numerical bisection shooting.
 
@@ -596,6 +742,15 @@ def solve_shot_velocity(
     face_angle is the racket face loft in degrees:
       0 = square face, + = open/lofted (higher arc/clearance, slower),
       - = closed/flat (lower arc/clearance, faster). Clamped to [-45, 45].
+
+    target_apex_m optionally requests a trajectory apex height (meters above
+    ground) for fixed-angle shots such as CLEAR. The solver searches the launch
+    elevation that peaks near this height while still landing on target and
+    clearing the net. None preserves the legacy fixed-angle behavior.
+
+    windup_ratio in [0, 1] reflects how much of SMASH_WINDUP_TIME was completed
+    before contact; rushed smashes below SMASH_WINDUP_MIN_RATIO downgrade to
+    DRIVE and partial windups reduce smash speed and accuracy.
     """
     x0, y0, z0 = start_pos
     y0 = max(y0, 0.05)
@@ -604,8 +759,16 @@ def solve_shot_velocity(
         raise ValueError(f"face_angle must be finite, got {face_angle}")
     fa = clamp(requested_face, FACE_ANGLE_MIN_DEG, FACE_ANGLE_MAX_DEG)
     face_norm = fa / FACE_ANGLE_MAX_DEG
+    w_ratio = clamp(float(windup_ratio), 0.0, 1.0)
+    requested_apex: Optional[float] = None
+    if target_apex_m is not None:
+        requested_apex = float(target_apex_m)
+        if not math.isfinite(requested_apex) or requested_apex <= 0.0:
+            raise ValueError(
+                f"target_apex_m must be a finite positive height, got {target_apex_m}"
+            )
 
-    # Check net crossing height for SMASH downgrade rule (SPEC.md §4.4)
+    # Check net crossing height and windup readiness for SMASH downgrade rule
     effective_type = shot_type
     delta_reach, delta_height, is_mishit = compute_hit_deviations(reach_dist, y0, stamina)
 
@@ -618,8 +781,11 @@ def solve_shot_velocity(
     else:
         x_net_intended = x0
     y_net_intended = net_height_at(clamp(x_net_intended, -COURT_DOUBLES_HALF_WIDTH, COURT_DOUBLES_HALF_WIDTH))
+    smash_min_y = y_net_intended + SMASH_MIN_NET_MARGIN
 
-    if effective_type == ShotType.SMASH and y0 <= y_net_intended + 0.15:
+    if effective_type == ShotType.SMASH and (
+        y0 <= smash_min_y or w_ratio < SMASH_WINDUP_MIN_RATIO
+    ):
         effective_type = ShotType.DRIVE
         is_mishit = True
 
@@ -636,6 +802,8 @@ def solve_shot_velocity(
             is_mishit,
             face_angle=fa,
         )
+        if effective_type == ShotType.SMASH and w_ratio < 1.0:
+            sigma *= 1.0 + SMASH_WINDUP_NOISE_COEFF * (1.0 - w_ratio)
         noisy_tx = intended_x + rng.gauss(0.0, sigma)
         noisy_tz = intended_z + rng.gauss(0.0, sigma)
     else:
@@ -667,55 +835,103 @@ def solve_shot_velocity(
         y_net_ref = net_height_at(clamp(x0, -COURT_DOUBLES_HALF_WIDTH, COURT_DOUBLES_HALF_WIDTH))
 
     v_max_eff = effective_shot_vmax(effective_type, stamina, is_mishit)
+    if effective_type == ShotType.SMASH:
+        h_span = max(0.15, SMASH_FULL_POWER_Y - smash_min_y)
+        h_frac = clamp((y0 - smash_min_y) / h_span, 0.0, 1.0)
+        height_scale = SMASH_LOW_HEIGHT_SPEED_FLOOR + (
+            1.0 - SMASH_LOW_HEIGHT_SPEED_FLOOR
+        ) * h_frac
+        windup_scale = SMASH_WINDUP_SPEED_FLOOR + (
+            1.0 - SMASH_WINDUP_SPEED_FLOOR
+        ) * w_ratio
+        move_scale = (
+            clamp(1.0 - 0.05 * (player_speed - 2.5), 0.85, 1.0)
+            if player_speed > 2.5
+            else 1.0
+        )
+        v_max_eff *= height_scale * windup_scale * move_scale
 
+    best_peak: Optional[float] = None
+    applied_apex: Optional[float] = None
     if spec.mode == "fixed":
-        # Fixed elevation angle; lift by 2 deg if net clearance insufficient (SPEC.md §4.3)
-        theta_deg = spec.default_angle_deg
-        min_y = y_net_ref + spec.min_net_clearance
-        best_v = v_max_eff
-        best_d = 0.0
-        best_y: Optional[float] = None
-        best_angle = theta_deg
-
-        while theta_deg <= spec.angle_max_deg + 1e-6:
-            theta_rad = math.radians(theta_deg)
-            v0, d_land, y_cross, reached = _bisect_speed_for_angle(
-                y0, total_dist, theta_rad, v_max_eff, d_net
+        if requested_apex is not None:
+            # Target-apex mode: search elevation so the apex matches the request
+            # while landing on target and clearing the net.
+            (
+                best_angle,
+                best_v,
+                best_d,
+                best_y,
+                best_peak,
+            ) = _solve_fixed_target_apex(
+                y0,
+                total_dist,
+                requested_apex,
+                spec,
+                v_max_eff,
+                d_net,
+                y_net_ref,
+                crosses_net,
             )
-            best_v, best_d, best_y, best_angle = v0, d_land, y_cross, theta_deg
-            if not crosses_net or (y_cross is not None and y_cross >= min_y):
-                break
-            theta_deg += 2.0
+            applied_apex = requested_apex
+        else:
+            # Fixed elevation angle; lift by 2 deg if net clearance insufficient (SPEC.md §4.3)
+            theta_deg = spec.default_angle_deg
+            min_y = y_net_ref + spec.min_net_clearance
+            best_v = v_max_eff
+            best_d = 0.0
+            best_y: Optional[float] = None
+            best_angle = theta_deg
 
-        # Racket face tilt rotates the launch elevation around the square-face
-        # baseline. Keep the face-changed shot feasible (lands on target, stays
-        # safely over the net); if not, scale the tilt back toward square.
-        if abs(face_norm) > 1e-9:
-            base_angle = best_angle
-            delta_deg = FACE_FIXED_ANGLE_GAIN_DEG * face_norm
-            fixed_clear_floor = y_net_ref + min(spec.min_net_clearance, FACE_FIXED_CLEARANCE_FLOOR_M)
-            chosen: Optional[Tuple[float, float, float, Optional[float]]] = None
-            # Descending scales pick the strongest feasible tilt (monotone in |tilt|).
-            for k in range(10, 0, -1):
-                scale = k / 10.0
-                cand_deg = clamp(base_angle + delta_deg * scale, spec.angle_min_deg, 82.0)
-                v0, d_land, y_cross, reached = _bisect_speed_for_angle(
-                    y0,
-                    total_dist,
-                    math.radians(cand_deg),
-                    v_max_eff,
-                    d_net,
-                    max_iter=16,
-                    tol=0.02,
+            while theta_deg <= spec.angle_max_deg + 1e-6:
+                theta_rad = math.radians(theta_deg)
+                v0, d_land, y_cross, peak_y, reached = _bisect_speed_for_angle(
+                    y0, total_dist, theta_rad, v_max_eff, d_net
                 )
-                clear_enough = (not crosses_net) or (
-                    y_cross is not None and y_cross >= fixed_clear_floor
+                best_v, best_d, best_y, best_peak, best_angle = (
+                    v0,
+                    d_land,
+                    y_cross,
+                    peak_y,
+                    theta_deg,
                 )
-                if reached and abs(d_land - total_dist) <= 0.15 and clear_enough:
-                    chosen = (cand_deg, v0, d_land, y_cross)
+                if not crosses_net or (y_cross is not None and y_cross >= min_y):
                     break
-            if chosen is not None:
-                best_angle, best_v, best_d, best_y = chosen
+                theta_deg += 2.0
+
+            # Racket face tilt rotates the launch elevation around the square-face
+            # baseline. Keep the face-changed shot feasible (lands on target, stays
+            # safely over the net); if not, scale the tilt back toward square.
+            if abs(face_norm) > 1e-9:
+                base_angle = best_angle
+                delta_deg = FACE_FIXED_ANGLE_GAIN_DEG * face_norm
+                fixed_clear_floor = y_net_ref + min(
+                    spec.min_net_clearance, FACE_FIXED_CLEARANCE_FLOOR_M
+                )
+                chosen: Optional[
+                    Tuple[float, float, float, Optional[float], float]
+                ] = None
+                # Descending scales pick the strongest feasible tilt (monotone in |tilt|).
+                for k in range(10, 0, -1):
+                    scale = k / 10.0
+                    cand_deg = clamp(base_angle + delta_deg * scale, spec.angle_min_deg, 82.0)
+                    v0, d_land, y_cross, peak_y, reached = _bisect_speed_for_angle(
+                        y0,
+                        total_dist,
+                        math.radians(cand_deg),
+                        v_max_eff,
+                        d_net,
+                        max_iter=16,
+                        tol=0.02,
+                    )
+                    clear_enough = (not crosses_net) or (
+                        y_cross is not None and y_cross >= fixed_clear_floor
+                    )
+                    if reached and abs(d_land - total_dist) <= 0.15 and clear_enough:
+                        chosen = (cand_deg, v0, d_land, y_cross, peak_y)
+                        break
+                if chosen is not None:
+                    best_angle, best_v, best_d, best_y, best_peak = chosen
     else:
         # Clearance mode: find angle giving net clearance closest to target dy_net.
         # The racket face shifts the target net clearance: open face lofts the
@@ -723,7 +939,7 @@ def solve_shot_velocity(
         target_y_cross = y_net_ref + _target_net_clearance(effective_type, fa)
         if not crosses_net or d_net is None:
             theta_rad = math.radians(spec.default_angle_deg)
-            best_v, best_d, best_y, _ = _bisect_speed_for_angle(
+            best_v, best_d, best_y, best_peak, _ = _bisect_speed_for_angle(
                 y0, total_dist, theta_rad, v_max_eff, None
             )
             best_angle = spec.default_angle_deg
@@ -735,12 +951,14 @@ def solve_shot_velocity(
             scan_steps = 12 if abs(face_norm) > 1e-9 else 8
             refine_steps = 12 if abs(face_norm) > 1e-9 else 9
             prev_valid: Optional[Tuple[float, float, float, float]] = None  # (deg, v, d, y_cross)
-            best_candidate: Optional[Tuple[float, float, float, float, float]] = None  # (score, deg, v, d, y_cross)
+            best_candidate: Optional[
+                Tuple[float, float, float, float, float, float]
+            ] = None  # (score, deg, v, d, y_cross, peak)
             bracket: Optional[Tuple[float, float]] = None
 
             for i in range(scan_steps + 1):
                 deg = a_min + (a_max - a_min) * (i / scan_steps)
-                v0, d_land, y_cross, reached = _bisect_speed_for_angle(
+                v0, d_land, y_cross, peak_y, reached = _bisect_speed_for_angle(
                     y0, total_dist, math.radians(deg), v_max_eff, d_net, max_iter=16, tol=0.04
                 )
                 yc = y_cross if y_cross is not None else -10.0
@@ -752,7 +970,7 @@ def solve_shot_velocity(
                     score = abs(yc - target_y_cross) + dist_penalty
 
                 if best_candidate is None or score < best_candidate[0]:
-                    best_candidate = (score, deg, v0, d_land, yc)
+                    best_candidate = (score, deg, v0, d_land, yc, peak_y)
 
                 if reached and yc >= target_y_cross and prev_valid is not None:
                     bracket = (prev_valid[0], deg)
@@ -764,7 +982,7 @@ def solve_shot_velocity(
                 lo_deg, hi_deg = bracket
                 for _ in range(refine_steps):
                     mid_deg = 0.5 * (lo_deg + hi_deg)
-                    v0, d_land, y_cross, reached = _bisect_speed_for_angle(
+                    v0, d_land, y_cross, peak_y, reached = _bisect_speed_for_angle(
                         y0, total_dist, math.radians(mid_deg), v_max_eff, d_net, max_iter=20, tol=0.01
                     )
                     yc = y_cross if y_cross is not None else -10.0
@@ -774,7 +992,7 @@ def solve_shot_velocity(
                     else:
                         score = abs(yc - target_y_cross) + dist_penalty
                     if best_candidate is None or score < best_candidate[0]:
-                        best_candidate = (score, mid_deg, v0, d_land, yc)
+                        best_candidate = (score, mid_deg, v0, d_land, yc, peak_y)
                     if reached and yc >= target_y_cross:
                         hi_deg = mid_deg
                     else:
@@ -783,7 +1001,7 @@ def solve_shot_velocity(
                         break
 
             assert best_candidate is not None
-            _, best_angle, best_v, best_d, best_yc = best_candidate
+            _, best_angle, best_v, best_d, best_yc, best_peak = best_candidate
             best_y = best_yc if best_yc > -9.0 else None
 
     theta_final = math.radians(best_angle)
@@ -810,6 +1028,8 @@ def solve_shot_velocity(
         landing_dist=best_d,
         net_cross_y=best_y,
         face_angle=fa,
+        apex_y=best_peak,
+        target_apex_m=applied_apex,
     )
 
 
@@ -991,8 +1211,15 @@ def update_player_physics(
     dt: float = DT,
 ) -> None:
     """Advance player position, velocity, stamina, yaw, and swing recovery."""
-    # Update recovery & swing progress timer
-    if player.recovery_left > 0.0:
+    # Update windup or recovery & swing progress timer
+    if player.windup_left > 0.0:
+        player.windup_left = max(0.0, player.windup_left - dt)
+        elapsed_w = player.windup_total - player.windup_left
+        player.state = STATE_SWING
+        player.swing_progress = clamp(
+            0.25 * (elapsed_w / max(player.windup_total, 1e-6)), 0.0, 0.25
+        )
+    elif player.recovery_left > 0.0:
         player.recovery_left = max(0.0, player.recovery_left - dt)
         elapsed = player.recovery_total - player.recovery_left
         swing_end = min(SWING_PHASE_DURATION, player.recovery_total * 0.5)
@@ -1009,9 +1236,12 @@ def update_player_physics(
             player.swing_progress = 0.5 + 0.5 * ((elapsed - swing_end) / rem_total)
         player.swing_progress = clamp(player.swing_progress, 0.0, 1.0)
 
-    # Effective max speed (stamina + two-stage swing/recovery lock penalty)
+    # Effective max speed (stamina + windup/swing/recovery lock penalty)
     v_max = effective_move_speed(player.stamina)
-    if player.recovery_left > 0.0:
+    if player.windup_left > 0.0:
+        # Foot-plant / preparation lock during smash windup
+        v_max *= SWING_SPEED_FACTOR
+    elif player.recovery_left > 0.0:
         if player.state == STATE_SWING:
             # Foot-plant / impact freeze during active swing & landing
             v_max *= SWING_SPEED_FACTOR
@@ -1069,8 +1299,8 @@ def update_player_physics(
     if is_braking and cur_speed > STAMINA_BRAKE_THRESHOLD:
         player.stamina = max(0.0, player.stamina - STAMINA_BRAKE_RATE * dt)
 
-    # Update state when not swinging/recovering
-    if player.recovery_left <= 0.0:
+    # Update state when not winding up or swinging/recovering
+    if player.windup_left <= 0.0 and player.recovery_left <= 0.0:
         player.state = STATE_MOVE if new_speed > 0.1 else STATE_IDLE
 
     # Smooth yaw facing the shuttle (clamped forward-ish toward opponent half)

@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>羽锋 · 3D 羽毛球对战回放</title>
+  <link rel="stylesheet" href="./css/tokens.css" />
+  <link rel="stylesheet" href="./css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://esm.sh/three@0.170.0",
+        "three/addons/": "https://esm.sh/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body class="mode-landing">
+  <!-- SINGLE PERSISTENT WEBGL CONTEXT (z-index: 0) -->
+  <div id="viewport" aria-label="3D Badminton Arena"></div>
+
+  <!-- =======================================================================
+       LANDING PORTAL OVERLAY (z-index: 25, floats over live 3D gymnasium)
+       ======================================================================= -->
+  <section id="landing-portal" aria-label="赛事首屏门面">
+    <!-- Asymmetric warm-paper readability scrim (left frosted mist -> right open 3D court) -->
+    <div class="portal-scrim" aria-hidden="true"></div>
+
+    <!-- Editorial Ghost Watermark -->
+    <div class="portal-watermark" aria-hidden="true">COURT 01 // SINGLES ARENA</div>
+
+    <!-- Minimalist Top Bar -->
+    <header class="portal-topbar">
+      <div class="portal-brand">
+        <div class="brand-emblem" aria-hidden="true">
+          <span>羽</span>
+        </div>
+        <div class="brand-text">
+          <strong>SHUTTLE ARENA</strong>
+          <span>BWF SINGLES · 3D TACTICAL REPLAY</span>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:10px;">
+        <a href="/" class="conn-capsule" style="text-decoration:none;" title="返回教练物语主页">
+          <span>← 教练室</span>
+        </a>
+        <div id="portal-conn-badge" class="conn-capsule is-local" role="status">
+          <span class="conn-dot"></span>
+          <span id="portal-conn-text">本地模式 · LOCAL</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Asymmetric Sports Poster Hero (Bottom-Left / Mid-Left) -->
+    <div class="portal-hero">
+      <div class="portal-kicker">
+        <span class="kicker-slash" aria-hidden="true"></span>
+        <span class="kicker-code">SEASON 01 // 60HZ PHYSICS ENGINE</span>
+      </div>
+
+      <h1 class="portal-title">
+        <span class="title-zh">羽锋实景回放</span>
+        <span class="title-en">ANIME GYMNASIUM <em>// TACTICAL COURT</em></span>
+      </h1>
+
+      <p class="portal-desc">
+        3D 羽球战术推演与对战回放系统 —— 日系动画体育馆实景光影、动态球速轨迹、精准拍面触球与全维度落点热力分析。
+      </p>
+
+      <div class="portal-replay-picker" aria-label="已有回放列表">
+        <div class="portal-replay-meta">
+          <span class="portal-replay-label">已有回放</span>
+          <span id="portal-replay-count" class="portal-replay-count">正在读取...</span>
+        </div>
+        <div class="portal-replay-controls">
+          <select id="portal-replay-select" class="input-ctrl" aria-label="选择已有回放" disabled>
+            <option value="">正在读取...</option>
+          </select>
+          <button id="portal-load-replay" class="secondary-btn portal-load-btn" type="button" disabled>
+            播放所选
+          </button>
+          <button id="portal-refresh-replays" class="secondary-btn portal-refresh-btn" type="button" title="刷新已有回放" aria-label="刷新已有回放">
+            ↻
+          </button>
+        </div>
+      </div>
+
+      <!-- Dual-Mode CTA Action Bar -->
+      <div class="portal-cta-row">
+        <button id="btn-portal-config" class="cta-primary" type="button">
+          <span class="cta-sheen" aria-hidden="true"></span>
+          <span class="cta-inner">
+            <span class="cta-label">选择/导入回放</span>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4">
+              <path d="M5 12h14M13 6l6 6-6 6"/>
+            </svg>
+          </span>
+        </button>
+
+        <button id="btn-portal-demo" class="cta-secondary" type="button">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor">
+            <path d="M8 5v14l11-7z"/>
+          </svg>
+          <span>观看演示回放</span>
+        </button>
+
+        <label id="btn-portal-upload" class="cta-secondary cta-upload" for="file-replay-input">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          <span>载入本地录像</span>
+        </label>
+      </div>
+
+      <div class="portal-hint">
+        <span class="hint-dot"></span>
+        <span>可选择已有回放，或直接导入 / 拖入本地 <code>.json</code> 文件播放</span>
+      </div>
+    </div>
+
+    <!-- Bottom-Right Live Court Broadcast Tag -->
+    <div class="portal-cam-badge" aria-hidden="true">
+      <span class="cam-live-dot"></span>
+      <span id="portal-cam-label">LIVE COURT CAM · IDLE ORBIT</span>
+    </div>
+  </section>
+
+  <!-- Drag & Drop Overlay -->
+  <div id="drop-overlay">
+    <div class="drop-box">
+      <div class="drop-title">松开加载回放 JSON</div>
+      <div class="drop-sub">支持符合 contracts/replay.schema.json 的 60Hz 离线回放文件</div>
+    </div>
+  </div>
+
+  <!-- Initial Loader Status -->
+  <div id="loader-status" class="loader-pill hidden">正在初始化 3D 球馆...</div>
+
+  <!-- Pure Spectator Mode Restore Hint (only visible when HUD is hidden via H) -->
+  <button id="btn-restore-hud" class="restore-hud-pill" title="恢复界面 (H)">
+    <span>纯观赛模式 · 按 <kbd>H</kbd> 显示界面</span>
+  </button>
+
+  <!-- Discreet Top-Left Replay Navigation (hidden in embedded ?replay= iframe) -->
+  <div id="replay-nav-cluster" class="replay-nav-cluster hud-layer">
+    <button id="btn-back-portal" class="nav-pill-btn" type="button" title="返回首屏门面">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2">
+        <path d="M19 12H5M11 18l-6-6 6-6"/>
+      </svg>
+      <span>门面</span>
+    </button>
+    <button id="btn-toggle-drawer" class="nav-pill-btn" type="button" title="打开回放浏览器">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2">
+        <path d="M12 5v14M5 12h14"/>
+      </svg>
+      <span>回放浏览</span>
+    </button>
+  </div>
+
+  <!-- =======================================================================
+       ZONE 1: TOP CENTER — COMPACT BROADCAST SCOREBOARD
+       ======================================================================= -->
+  <header id="scoreboard" class="hud-surface hud-layer" aria-label="比赛记分牌">
+    <div class="sb-side sb-p0">
+      <span class="sb-stripe"></span>
+      <div class="sb-identity">
+        <span id="p0-name" class="sb-name">Player 1</span>
+        <span class="sb-role-tag">P1</span>
+      </div>
+      <span id="p0-serve-dot" class="sb-serve-dot" title="发球权"></span>
+      <span id="p0-games" class="sb-games" title="局分">0</span>
+      <span id="p0-points" class="sb-points">0</span>
+    </div>
+
+    <div class="sb-center">
+      <div class="sb-game-row">
+        <span id="game-label" class="sb-game-chip">G1</span>
+        <span id="rally-label" class="sb-rally-chip">R01</span>
+      </div>
+      <span id="match-title" class="sb-title">COURT 01</span>
+      <span id="match-meta-badge" class="sb-badge hidden">Bo1</span>
+    </div>
+
+    <div class="sb-side sb-p1">
+      <span id="p1-points" class="sb-points">0</span>
+      <span id="p1-games" class="sb-games" title="局分">0</span>
+      <span id="p1-serve-dot" class="sb-serve-dot" title="发球权"></span>
+      <div class="sb-identity">
+        <span id="p1-name" class="sb-name">Player 2</span>
+        <span class="sb-role-tag">P2</span>
+      </div>
+      <span class="sb-stripe"></span>
+    </div>
+  </header>
+
+  <!-- =======================================================================
+       ZONE 2A: LEFT COLLAPSIBLE DRAWER — PLAYER LIVE STATUS CARDS
+       ======================================================================= -->
+  <aside id="panel-left" class="tactical-drawer drawer-left hud-layer" aria-label="选手实时状态">
+    <div class="hud-card">
+      <div class="card-head">
+        <span class="card-eyebrow">PLAYERS</span>
+        <span class="card-title">选手状态</span>
+        <button class="collapse-chip" data-toggle-panels title="收起战术面板 (B)">收起</button>
+      </div>
+
+      <!-- Player 1 Status -->
+      <div class="player-stat-block p0-block">
+        <div class="ps-top">
+          <span class="ps-dot p0-dot"></span>
+          <span id="p0-card-name" class="ps-name">P1</span>
+          <span id="p0-state-badge" class="state-chip">准备</span>
+          <span id="p0-shot-tag" class="shot-mini-tag hidden">--</span>
+        </div>
+        <div class="stam-row">
+          <span class="micro-label">体力</span>
+          <div class="stam-track"><div id="p0-stamina-bar" class="stam-fill p0-fill"></div></div>
+          <span id="p0-stamina-val" class="stam-val tabular">100</span>
+        </div>
+        <div class="ps-metrics">
+          <span class="micro-label">移速</span>
+          <span id="p0-move-speed" class="metric-val tabular">0.0 m/s</span>
+        </div>
+      </div>
+
+      <div class="card-divider"></div>
+
+      <!-- Player 2 Status -->
+      <div class="player-stat-block p1-block">
+        <div class="ps-top">
+          <span class="ps-dot p1-dot"></span>
+          <span id="p1-card-name" class="ps-name">P2</span>
+          <span id="p1-state-badge" class="state-chip">准备</span>
+          <span id="p1-shot-tag" class="shot-mini-tag hidden">--</span>
+        </div>
+        <div class="stam-row">
+          <span class="micro-label">体力</span>
+          <div class="stam-track"><div id="p1-stamina-bar" class="stam-fill p1-fill"></div></div>
+          <span id="p1-stamina-val" class="stam-val tabular">100</span>
+        </div>
+        <div class="ps-metrics">
+          <span class="micro-label">移速</span>
+          <span id="p1-move-speed" class="metric-val tabular">0.0 m/s</span>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- =======================================================================
+       ZONE 2B: RIGHT COLLAPSIBLE DRAWER — SPEEDOMETER & 2D LANDING HEATMAP
+       ======================================================================= -->
+  <aside id="panel-right" class="tactical-drawer drawer-right hud-layer" aria-label="战术球速与落点">
+    <!-- Live Speedometer Card -->
+    <div class="hud-card telemetry-card">
+      <div class="card-head">
+        <span class="card-eyebrow">VELOCITY</span>
+        <span class="card-title">实时球速</span>
+        <span id="mishit-badge" class="mishit-badge hidden">失误</span>
+      </div>
+      <div class="speed-hero">
+        <span id="speed-val" class="speed-value tabular">0</span>
+        <span class="speed-unit">KM/H</span>
+      </div>
+      <div class="speed-peaks-row">
+        <span id="rally-speed-peak" class="speed-peak tabular">回合峰值 0</span>
+        <span class="peak-sep">·</span>
+        <span id="speed-peak" class="speed-peak tabular">全场 0</span>
+      </div>
+      <div class="shot-row">
+        <span id="shot-pill" class="shot-pill hidden">--</span>
+      </div>
+    </div>
+
+    <!-- 2D Top-Down Court Landing Heatmap -->
+    <div id="heatmap-card" class="hud-card heatmap-card">
+      <div class="card-head">
+        <span class="card-eyebrow">LANDING</span>
+        <span class="card-title">落点分布</span>
+        <div class="seg-switch" role="group" aria-label="落点范围">
+          <button id="btn-hm-rally" class="seg-btn active" data-hm="rally">本回合</button>
+          <button id="btn-hm-match" class="seg-btn" data-hm="match">全场</button>
+        </div>
+      </div>
+      <div class="heatmap-canvas-wrap">
+        <canvas id="landing-heatmap" width="192" height="252" aria-label="2D 球场落点热力图"></canvas>
+      </div>
+      <div class="heatmap-legend">
+        <span><i class="hm-dot hm-p0"></i>P1 落点</span>
+        <span><i class="hm-dot hm-p1"></i>P2 落点</span>
+        <span id="heatmap-count" class="hm-count tabular">0 点</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Transient Point / Game / Match Banner -->
+  <div id="event-toast" class="hud-layer">
+    <div id="event-toast-title" class="toast-title"></div>
+    <div id="event-toast-sub" class="toast-sub"></div>
+  </div>
+
+  <!-- =======================================================================
+       ZONE 3: BOTTOM FLOATING PLAYBACK TRANSPORT BAR
+       ======================================================================= -->
+  <footer id="transport-bar" class="hud-surface hud-layer" aria-label="回放控制栏">
+    <div class="timeline-wrap">
+      <div id="timeline-track" class="timeline-track" role="slider" aria-label="回放进度条" tabindex="0">
+        <div class="timeline-rail"></div>
+        <div id="timeline-progress" class="timeline-progress"></div>
+        <div id="timeline-markers" class="timeline-markers"></div>
+        <div id="timeline-thumb" class="timeline-thumb"></div>
+        <div id="timeline-tooltip" class="timeline-tooltip hidden tabular"></div>
+      </div>
+    </div>
+
+    <div class="controls-row">
+      <!-- Playback & Rally Navigation -->
+      <div class="ctrl-group">
+        <button id="btn-restart" class="icon-btn" title="重播">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
+          </svg>
+        </button>
+        <button id="btn-prev-rally" class="icon-btn" title="上一回合 (P)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1">
+            <path d="M11 17l-5-5 5-5"/><path d="M18 17l-5-5 5-5"/>
+          </svg>
+        </button>
+        <button id="btn-prev" class="icon-btn" title="上一帧 (Shift+←)">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+            <path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/>
+          </svg>
+        </button>
+        <button id="btn-play" class="play-btn" title="播放/暂停 (Space)">
+          <svg id="icon-play" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" class="hidden">
+            <path d="M8 5v14l11-7z"/>
+          </svg>
+          <svg id="icon-pause" viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+            <path d="M6 5h4v14H6zm8 0h4v14h-4z"/>
+          </svg>
+        </button>
+        <button id="btn-next" class="icon-btn" title="下一帧 (Shift+→)">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+            <path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/>
+          </svg>
+        </button>
+        <button id="btn-next-rally" class="icon-btn" title="下一回合 (N)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1">
+            <path d="M13 17l5-5-5-5"/><path d="M6 17l5-5-5-5"/>
+          </svg>
+        </button>
+        <div class="time-readout tabular">
+          <span id="time-current">0:00.00</span>
+          <span class="time-sep">/</span>
+          <span id="time-total">0:00.00</span>
+          <span id="frame-info" class="frame-chip">#0/0</span>
+        </div>
+      </div>
+
+      <!-- Speed Capsules -->
+      <div class="ctrl-group pill-group speed-group" aria-label="倍速">
+        <button class="speed-btn" data-speed="0.25">0.25x</button>
+        <button class="speed-btn" data-speed="0.5">0.5x</button>
+        <button class="speed-btn active" data-speed="1">1x</button>
+        <button class="speed-btn" data-speed="1.5">1.5x</button>
+        <button class="speed-btn" data-speed="2">2x</button>
+        <button class="speed-btn" data-speed="4">4x</button>
+      </div>
+
+      <!-- Camera & Utility Toggles -->
+      <div class="ctrl-group utility-group">
+        <div class="pill-group cam-group" aria-label="机位">
+          <button class="cam-btn active" data-cam="broadcast" title="后场转播 (1)">后场</button>
+          <button class="cam-btn" data-cam="side" title="侧边战术 (2)">侧边</button>
+          <button class="cam-btn" data-cam="follow" title="羽球追踪 (3)">追踪</button>
+          <button class="cam-btn" data-cam="free" title="自由视角 (4)">自由</button>
+        </div>
+
+        <button id="btn-mute" class="icon-btn" title="静音 / 取消静音 (M)" aria-label="音效开关">
+          <svg id="icon-sound-on" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+          </svg>
+          <svg id="icon-sound-off" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" class="hidden">
+            <path d="M11 5L6 9H2v6h4l5 4V5z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>
+          </svg>
+        </button>
+
+        <button id="btn-toggle-heatmap" class="icon-btn active" title="显示 / 隐藏落点热力图 (T)" aria-label="热力图开关">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="4" y="3" width="16" height="18" rx="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="10" cy="8" r="1.5" fill="currentColor"/><circle cx="15" cy="16" r="1.5" fill="currentColor"/>
+          </svg>
+        </button>
+
+        <button id="btn-toggle-panels" class="icon-btn active" title="展开 / 收起两侧战术面板 (B)" aria-label="战术面板开关">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="4" width="18" height="16" rx="2"/><line x1="8" y1="4" x2="8" y2="20"/><line x1="16" y1="4" x2="16" y2="20"/>
+          </svg>
+        </button>
+
+        <button id="btn-hide-hud" class="icon-btn" title="纯观赛模式 · 隐藏全部 UI (H)" aria-label="隐藏界面">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- =======================================================================
+       MATCH CONFIG & REPLAY BROWSER DRAWER (z-index: 35, all original IDs preserved)
+       ======================================================================= -->
+  <aside id="side-drawer" class="config-drawer" aria-label="回放浏览器">
+    <div class="drawer-header">
+      <div>
+        <span class="drawer-eyebrow">REPLAY BROWSER</span>
+        <h2>回放浏览器</h2>
+      </div>
+      <button id="btn-close-drawer" class="icon-btn" title="关闭">✕</button>
+    </div>
+
+    <div class="drawer-body">
+      <section class="drawer-section">
+        <div class="section-head">
+          <h3>已有回放</h3>
+          <button id="btn-refresh-lists" class="mini-btn" type="button">刷新</button>
+        </div>
+        <div class="field-row">
+          <select id="replay-select" class="input-ctrl">
+            <option value="">正在读取...</option>
+          </select>
+          <button id="btn-load-replay" class="secondary-btn" type="button">加载</button>
+        </div>
+        <label class="upload-btn">
+          导入本地回放 JSON（也可直接拖入画面）
+          <input id="file-replay-input" type="file" accept=".json,application/json" hidden />
+        </label>
+      </section>
+
+    </div>
+  </aside>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

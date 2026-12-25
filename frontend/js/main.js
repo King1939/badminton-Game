@@ -1,28 +1,41 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { COURT, PLAYBACK_SPEEDS } from './constants.js';
+import { ANIME_GYM_PALETTE, PLAYBACK_SPEEDS } from './constants.js';
 import { buildArena } from './court.js';
 import { createShuttleSystem } from './shuttle.js';
 import { createPlayer } from './player.js';
-import { ReplayData } from './replay.js';
+import { ReplayAdapter } from './replayAdapter.js';
+import { ArenaCameraRig } from './camera.js';
+import { MangaFXSystem } from './fx.js';
+import { SoundEngine } from './sound.js';
 import { ReplayHUD } from './hud.js';
 
 /**
  * Main 3D Badminton Arena & Offline Replay Application.
+ * Uses a read-only ReplayAdapter so original replay data structures and
+ * playback/HUD logic remain completely intact.
  */
 class BadmintonReplayApp {
   constructor() {
     this.container = document.getElementById('viewport');
-    this.replay = null;
+    this.adapter = null;
     this.framePos = 0;
     this.isPlaying = true;
     this.speed = 1.0;
     this.cameraMode = 'broadcast';
+    this.isEmbeddedReplay = Boolean(new URLSearchParams(window.location.search).get('replay'));
+    this.portalView = this.isEmbeddedReplay ? 'replay' : 'landing';
     this.lastFrameIdxForEvents = -1;
     this.lastArenaBoardKey = '';
 
+    // Visual-only hit-stop timer (seconds). Never modifies replay timeline or audio clock.
+    this.hitStopRemaining = 0;
+
+    this.sound = new SoundEngine();
+
     this._initScene();
     this._initHUD();
+    this._bindPortalLayer();
+    this._bindMuteButton();
     this._bindKeyboard();
     this._bindResize();
     this._animate();
@@ -30,6 +43,7 @@ class BadmintonReplayApp {
   }
 
   _initScene() {
+    // Renderer: antialias, capped DPR (max 2), ACESFilmicToneMapping with bright exposure (1.15)
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
@@ -39,43 +53,31 @@ class BadmintonReplayApp {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.container.appendChild(this.renderer.domElement);
 
+    // Bright Japanese anime gymnasium atmosphere with delicate warm cream FogExp2 (#F5EFE6)
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x060b14);
-    this.scene.fog = new THREE.FogExp2(0x060b14, 0.022);
+    this.scene.background = new THREE.Color(ANIME_GYM_PALETTE.bgColor);
+    this.scene.fog = new THREE.FogExp2(ANIME_GYM_PALETTE.fogColor, 0.0115);
 
-    this.camera = new THREE.PerspectiveCamera(
-      46,
-      window.innerWidth / window.innerHeight,
-      0.1,
-      90
+    // Dedicated cinema camera rig
+    this.cameraRig = new ArenaCameraRig(
+      this.renderer.domElement,
+      window.innerWidth / window.innerHeight
     );
-    this.camera.position.set(0, 5.7, 12.1);
+    this.camera = this.cameraRig.camera;
 
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.08;
-    this.controls.maxPolarAngle = Math.PI * 0.485;
-    this.controls.minDistance = 2.4;
-    this.controls.maxDistance = 26;
-    this.controls.target.set(0, 0.9, -0.6);
-    this.controls.enabled = false; // Enabled in 'free' camera mode
-
-    // Build 3D arena, shuttle & articulated players
+    // Build Japanese anime gymnasium, stylized shuttle, players & manga FX system
     this.arena = buildArena(this.scene);
     this.shuttleSys = createShuttleSystem(this.scene);
+    this.fx = new MangaFXSystem(this.scene);
     this.players = [
       createPlayer(0, this.scene),
       createPlayer(1, this.scene),
     ];
 
-    // Smooth camera transition targets
-    this.camTargetPos = new THREE.Vector3(0, 5.7, 12.1);
-    this.camTargetLook = new THREE.Vector3(0, 0.9, -0.6);
-    this.camCurLook = new THREE.Vector3(0, 0.9, -0.6);
     this.clock = new THREE.Clock();
     this.elapsed = 0;
   }
@@ -85,6 +87,7 @@ class BadmintonReplayApp {
       onTogglePlay: () => this.togglePlay(),
       onRestart: () => this.restart(),
       onStep: (delta) => this.stepFrames(delta),
+      onJumpRally: (dir) => this.jumpRally(dir),
       onSetSpeed: (s) => { this.speed = s; },
       onSetCamera: (mode) => this.setCameraMode(mode),
       onSeekRatio: (ratio) => this.seekRatio(ratio),
@@ -96,6 +99,103 @@ class BadmintonReplayApp {
     this.hud.setPlaying(this.isPlaying);
     this.hud.setActiveSpeed(this.speed);
     this.hud.setActiveCamera(this.cameraMode);
+  }
+
+  _bindPortalLayer() {
+    this._portalConnBadge = document.getElementById('portal-conn-badge');
+    this._portalConnText = document.getElementById('portal-conn-text');
+    this._portalCamLabel = document.getElementById('portal-cam-label');
+
+    if (this.isEmbeddedReplay) {
+      document.body.classList.add('mode-embedded');
+      document.body.classList.remove('mode-landing');
+      this.cameraRig.setMode(this.cameraMode);
+      return;
+    }
+
+    document.getElementById('btn-portal-config')?.addEventListener('click', () => {
+      document.getElementById('side-drawer')?.classList.add('open');
+    });
+
+    document.getElementById('btn-portal-demo')?.addEventListener('click', () => {
+      this.sound.unlock();
+      this.setPortalView('replay');
+      if (this.adapter && !this.isPlaying) {
+        this.togglePlay();
+      }
+    });
+
+    document.getElementById('btn-back-portal')?.addEventListener('click', () => {
+      this.setPortalView('landing');
+    });
+
+    this.setPortalView('landing');
+  }
+
+  /**
+   * Pure presentation-layer transition between Landing Portal ('landing') and
+   * full Replay view ('replay'). Never alters replay data or business state.
+   */
+  setPortalView(view) {
+    if (this.isEmbeddedReplay) return;
+    this.portalView = view === 'replay' ? 'replay' : 'landing';
+    const isLanding = this.portalView === 'landing';
+
+    document.body.classList.toggle('mode-landing', isLanding);
+    if (!isLanding) {
+      document.getElementById('side-drawer')?.classList.remove('open');
+      this.cameraRig.setMode(this.cameraMode);
+    } else {
+      this._resetTransientEffects();
+      this.cameraRig.setMode('showcase');
+    }
+    this._updatePortalCamLabel();
+  }
+
+  _updatePortalCamLabel() {
+    if (!this._portalCamLabel) return;
+    this._portalCamLabel.textContent = this.adapter
+      ? 'LIVE COURT CAM · DEMO ORBIT'
+      : 'LIVE COURT CAM · IDLE ORBIT';
+  }
+
+  _setConnectionBadge(isOnline) {
+    if (!this._portalConnBadge || !this._portalConnText) return;
+    this._portalConnBadge.classList.toggle('is-online', isOnline);
+    this._portalConnBadge.classList.toggle('is-local', !isOnline);
+    this._portalConnText.textContent = isOnline ? '服务已连接 · ONLINE' : '本地模式 · LOCAL';
+  }
+
+  _bindMuteButton() {
+    this._btnMute = document.getElementById('btn-mute');
+    this._iconSoundOn = document.getElementById('icon-sound-on');
+    this._iconSoundOff = document.getElementById('icon-sound-off');
+    if (this._btnMute) {
+      this._btnMute.addEventListener('click', () => this.toggleMute());
+    }
+    this._syncMuteIcon();
+  }
+
+  toggleMute() {
+    this.sound.toggleMute();
+    this._syncMuteIcon();
+  }
+
+  _syncMuteIcon() {
+    const muted = this.sound.isMuted();
+    if (this._iconSoundOn) this._iconSoundOn.classList.toggle('hidden', muted);
+    if (this._iconSoundOff) this._iconSoundOff.classList.toggle('hidden', !muted);
+    if (this._btnMute) {
+      this._btnMute.setAttribute('aria-pressed', String(muted));
+      this._btnMute.title = muted ? '已静音 — 点击取消静音 (M)' : '静音 / 取消静音 (M)';
+    }
+  }
+
+  _resetTransientEffects() {
+    this.hitStopRemaining = 0;
+    this.fx.reset();
+    this.shuttleSys.clearTrail();
+    this.cameraRig.clearShake();
   }
 
   _bindKeyboard() {
@@ -125,6 +225,18 @@ class BadmintonReplayApp {
       } else if (ev.key === 'r' || ev.key === 'R') {
         this.setCameraMode('broadcast');
         this.hud.setActiveCamera('broadcast');
+      } else if (ev.key === 'm' || ev.key === 'M') {
+        this.toggleMute();
+      } else if (ev.key === 'h' || ev.key === 'H') {
+        this.hud.toggleHudHidden();
+      } else if (ev.key === 't' || ev.key === 'T') {
+        this.hud.toggleHeatmap();
+      } else if (ev.key === 'b' || ev.key === 'B') {
+        this.hud.togglePanels();
+      } else if (ev.key === 'p' || ev.key === 'P') {
+        this.jumpRally(-1);
+      } else if (ev.key === 'n' || ev.key === 'N') {
+        this.jumpRally(1);
       } else if (ev.key === '[') {
         const idx = PLAYBACK_SPEEDS.indexOf(this.speed);
         if (idx > 0) {
@@ -145,41 +257,56 @@ class BadmintonReplayApp {
     window.addEventListener('resize', () => {
       const w = window.innerWidth;
       const h = window.innerHeight;
-      this.camera.aspect = w / h;
-      this.camera.updateProjectionMatrix();
+      this.cameraRig.setAspect(w / h);
       this.renderer.setSize(w, h);
     });
   }
 
   async _bootstrap() {
+    const replayUrl = new URLSearchParams(window.location.search).get('replay');
+    if (replayUrl) {
+      try {
+        this.hud.setLoaderStatus('正在加载比赛回放…', true);
+        const response = await fetch(replayUrl, { cache: 'no-store' });
+        if (!response.ok) throw new Error(`回放请求失败 (${response.status})`);
+        this.loadReplayData(await response.json(), 'game-replay.json');
+        this.hud.setLoaderStatus('', false);
+        this._applyUrlStartTime();
+      } catch (error) {
+        this.hud.setLoaderStatus(`无法加载回放：${error?.message || error}`, true);
+      }
+      return;
+    }
     this.hud.setLoaderStatus('正在检测回放服务...', true);
     let loaded = false;
 
     // 1. Try backend server API (/api/replays) and load latest replay
+    let backendOnline = false;
     try {
       const res = await fetch('/api/replays', { cache: 'no-store' });
       if (res.ok) {
+        backendOnline = true;
         const data = await res.json();
         const items = this._extractList(data, ['replays', 'items', 'files']);
         this.hud.populateReplays(items);
         if (items.length > 0) {
           const latest = items[0];
-          const name = typeof latest === 'string'
-            ? latest
-            : (latest.filename || latest.name || latest.file || latest.id);
+          const name = this._replayRef(latest);
           if (name) {
             loaded = await this.loadReplayByName(name, false);
           }
         }
+      } else {
+        this.hud.populateReplays([]);
       }
     } catch {
       // Offline / static server mode — gracefully fall back to mock replay
+      this.hud.populateReplays([]);
     }
 
-    // Load bot list in parallel without blocking playback
-    this._fetchBots();
+    this._setConnectionBadge(backendOnline);
 
-    // 2. Fallback to mock_replay.json (try relative path first, then root absolute)
+    // 2. Fallback to mock_replay.json
     if (!loaded) {
       const candidates = ['../contracts/mock_replay.json', '/contracts/mock_replay.json', './contracts/mock_replay.json'];
       for (const url of candidates) {
@@ -202,6 +329,21 @@ class BadmintonReplayApp {
     } else {
       this.hud.setLoaderStatus('未能自动加载回放，请拖入本地 JSON 文件或通过侧边栏选择。', true);
     }
+    this._applyUrlStartTime();
+  }
+
+  _applyUrlStartTime() {
+    try {
+      if (!this.adapter) return;
+      const rawT = new URLSearchParams(window.location.search).get('t');
+      if (rawT === null || String(rawT).trim() === '') return;
+      const seconds = Number(rawT);
+      if (Number.isFinite(seconds) && seconds >= 0) {
+        this.seekTime(seconds);
+      }
+    } catch (error) {
+      console.warn('忽略无效的 t 起播参数：', error);
+    }
   }
 
   _extractList(data, keys) {
@@ -214,16 +356,14 @@ class BadmintonReplayApp {
     return [];
   }
 
+  _replayRef(item) {
+    if (typeof item === 'string') return item;
+    return item?.id || item?.filename || item?.name || item?.file || '';
+  }
+
   async _fetchBots() {
-    try {
-      const res = await fetch('/api/bots', { cache: 'no-store' });
-      if (!res.ok) return;
-      const data = await res.json();
-      const bots = this._extractList(data, ['bots', 'items', 'files']);
-      this.hud.populateBots(bots);
-    } catch {
-      this.hud.populateBots([]);
-    }
+    // Replay browser mode: never request /api/bots.
+    return [];
   }
 
   async refreshServerLists() {
@@ -232,9 +372,10 @@ class BadmintonReplayApp {
       if (res.ok) {
         const data = await res.json();
         this.hud.populateReplays(this._extractList(data, ['replays', 'items', 'files']));
+        this.hud.setStatusMessage('已刷新已有回放列表。', 'ok');
+      } else {
+        this.hud.setStatusMessage('离线模式：无法连接回放列表服务。', 'warn');
       }
-      await this._fetchBots();
-      this.hud.setStatusMessage('已刷新服务端回放与策略列表。', 'ok');
     } catch {
       this.hud.setStatusMessage('离线模式：无法连接 /api 服务。', 'warn');
     }
@@ -247,6 +388,7 @@ class BadmintonReplayApp {
       const json = await res.json();
       this.loadReplayData(json, name);
       this.hud.setStatusMessage(`已加载回放: ${name}`, 'ok');
+      if (showErrors) this.setPortalView('replay');
       return true;
     } catch (err) {
       if (showErrors) this.hud.setStatusMessage(`加载回放失败: ${err.message}`, 'err');
@@ -261,75 +403,37 @@ class BadmintonReplayApp {
       this.loadReplayData(json, file.name);
       this.hud.setLoaderStatus('', false);
       this.hud.setStatusMessage(`已导入本地回放: ${file.name}`, 'ok');
+      this.setPortalView('replay');
     } catch (err) {
       this.hud.setStatusMessage(`解析 JSON 失败: ${err.message}`, 'err');
     }
   }
 
-  async runNewMatch({ p0Bot, p1Bot, p0File, p1File, seed, bestOf }) {
-    this.hud.setStatusMessage('正在离线模拟比赛，请稍候...', 'info');
-    try {
-      const payload = { seed, best_of: bestOf };
-      if (p0File) {
-        payload.p0_code = await p0File.text();
-        payload.p0_name = p0File.name.replace(/\.py$/i, '');
-      } else {
-        payload.p0 = p0Bot;
-        payload.p0_path = p0Bot;
-      }
-      if (p1File) {
-        payload.p1_code = await p1File.text();
-        payload.p1_name = p1File.name.replace(/\.py$/i, '');
-      } else {
-        payload.p1 = p1Bot;
-        payload.p1_path = p1Bot;
-      }
-
-      const res = await fetch('/api/run-match', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const result = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(result.error || result.message || `HTTP ${res.status}`);
-      }
-
-      // Support flexible backend response shape: inline replay JSON or filename/url to fetch
-      const replayJson = result.replay || (result.frames ? result : null);
-      const fname = result.filename || result.name || result.match_id || 'new_match.json';
-      if (replayJson) {
-        this.loadReplayData(replayJson, fname);
-      } else if (fname) {
-        await this.loadReplayByName(fname);
-      }
-      const statNote = result.stats
-        ? `（${result.stats.total_frames} 帧 · 均拍 ${result.stats.avg_rally_shots} · 耗时 ${result.stats.elapsed_wall_sec}s）`
-        : '';
-      this.hud.setStatusMessage(`新对局已生成并开始播放: ${fname}${statNote}`, 'ok');
-      this.refreshServerLists();
-    } catch (err) {
-      this.hud.setStatusMessage(`运行比赛失败: ${err.message}`, 'err');
-    }
+  async runNewMatch() {
+    // The coaching game service has no /api/run-match endpoint; browse replays only.
+    this.hud.setStatusMessage('回放浏览器仅支持播放已有或本地导入的回放，请前往教练室发起比赛。', 'info');
   }
 
   loadReplayData(rawJson, sourceLabel) {
-    this.replay = new ReplayData(rawJson, sourceLabel);
+    this.adapter = new ReplayAdapter(rawJson, sourceLabel);
     this.framePos = 0;
     this.lastFrameIdxForEvents = -1;
     this.lastArenaBoardKey = '';
-    this.shuttleSys.clearTrail();
+    this._resetTransientEffects();
+    this.sound.unlock();
     this.isPlaying = true;
-    this.hud.setReplay(this.replay);
+    this.hud.setReplay(this.adapter.rawReplay);
     this.hud.setPlaying(true);
-    this._renderCurrentFrame(0);
+    this._updatePortalCamLabel();
+    this._renderCurrentFrame(0, false);
   }
 
   togglePlay() {
-    if (!this.replay) return;
-    if (!this.isPlaying && this.framePos >= this.replay.totalFrames - 1) {
+    if (!this.adapter) return;
+    this.sound.unlock();
+    if (!this.isPlaying && this.framePos >= this.adapter.totalFrames - 1) {
       this.framePos = 0;
-      this.shuttleSys.clearTrail();
+      this._resetTransientEffects();
       this.lastFrameIdxForEvents = -1;
     }
     this.isPlaying = !this.isPlaying;
@@ -337,134 +441,192 @@ class BadmintonReplayApp {
   }
 
   restart() {
-    if (!this.replay) return;
+    if (!this.adapter) return;
+    this.sound.unlock();
     this.framePos = 0;
     this.lastFrameIdxForEvents = -1;
-    this.shuttleSys.clearTrail();
+    this._resetTransientEffects();
     this.isPlaying = true;
     this.hud.setPlaying(true);
   }
 
   stepFrames(delta) {
-    if (!this.replay) return;
+    if (!this.adapter) return;
     this.isPlaying = false;
     this.hud.setPlaying(false);
-    this.framePos = Math.max(0, Math.min(this.replay.totalFrames - 1, Math.round(this.framePos) + delta));
-    this.shuttleSys.clearTrail();
-    this._renderCurrentFrame(0);
+    this.framePos = Math.max(0, Math.min(this.adapter.totalFrames - 1, Math.round(this.framePos) + delta));
+    this.lastFrameIdxForEvents = Math.floor(this.framePos);
+    this._resetTransientEffects();
+    this._renderCurrentFrame(0, false);
+  }
+
+  jumpRally(dir) {
+    if (!this.adapter) return;
+    const targetFrame = this.hud.getAdjacentRallyFrame(Math.floor(this.framePos), dir);
+    this.framePos = Math.max(0, Math.min(this.adapter.totalFrames - 1, targetFrame));
+    this.lastFrameIdxForEvents = Math.floor(this.framePos) - 1;
+    // Scrub-safe reset when jumping between rallies
+    this._resetTransientEffects();
+    this._renderCurrentFrame(0, false);
+  }
+
+  seekTime(seconds) {
+    if (!this.adapter || !this.hud) return;
+    const sec = Number(seconds);
+    if (!Number.isFinite(sec)) return;
+    const fps = Number(this.adapter.fps) || 60;
+    const total = Math.max(1, Number(this.adapter.totalFrames) || 1);
+    this.framePos = Math.max(0, Math.min(total - 1, Math.floor(Math.max(0, sec) * fps)));
+    this.lastFrameIdxForEvents = Math.floor(this.framePos);
+    this._resetTransientEffects();
+    this._renderCurrentFrame(0, false);
+    this.isPlaying = true;
+    this.hud.setPlaying(true);
   }
 
   seekRatio(ratio) {
-    if (!this.replay) return;
-    const prev = this.framePos;
-    this.framePos = ratio * Math.max(0, this.replay.totalFrames - 1);
-    if (Math.abs(this.framePos - prev) > 6) {
-      this.shuttleSys.clearTrail();
-      this.lastFrameIdxForEvents = Math.floor(this.framePos) - 1;
-    }
-    this._renderCurrentFrame(0);
+    if (!this.adapter) return;
+    this.framePos = ratio * Math.max(0, this.adapter.totalFrames - 1);
+    this.lastFrameIdxForEvents = Math.floor(this.framePos);
+    // Strictly scrub-safe: immediately clear all particles, ribbon trail, hit-stop & camera shake
+    this._resetTransientEffects();
+    this._renderCurrentFrame(0, false);
   }
 
   setCameraMode(mode) {
     this.cameraMode = mode;
-    this.controls.enabled = mode === 'free';
-    if (mode === 'free') {
-      this.controls.target.copy(this.camCurLook);
-      this.controls.update();
+    if (this.portalView === 'replay') {
+      this.cameraRig.setMode(mode);
     }
   }
 
-  _updateCamera(dt, sample) {
-    if (this.cameraMode === 'free') {
-      this.controls.update();
+  _processLiveEvents(fIdx) {
+    if (!this.adapter || this.hud.isScrubbing || this.portalView !== 'replay') {
+      this.lastFrameIdxForEvents = fIdx;
       return;
     }
 
-    const sx = sample ? sample.shuttle.x : 0;
-    const sy = sample ? sample.shuttle.y : 1.5;
-    const sz = sample ? sample.shuttle.z : 0;
+    const prev = this.lastFrameIdxForEvents;
+    if (fIdx === prev) return;
 
-    if (this.cameraMode === 'broadcast') {
-      // Classic elevated TV rear-court angle with gentle horizontal tracking
-      this.camTargetPos.set(sx * 0.28, 5.75, 12.15);
-      this.camTargetLook.set(sx * 0.22, 0.85 + Math.min(0.6, sy * 0.14), sz * 0.14 - 0.6);
-    } else if (this.cameraMode === 'side') {
-      // Side tactical view — perfect for verifying parabolic net curve & flight arc
-      this.camTargetPos.set(11.6, 4.35, sz * 0.12);
-      this.camTargetLook.set(0, 1.15, sz * 0.18);
-    } else if (this.cameraMode === 'follow') {
-      // Dynamic shuttle chase camera keeping court perspective intact
-      const sideX = sx >= 0 ? -3.1 : 3.1;
-      this.camTargetPos.set(
-        sx * 0.62 + sideX,
-        Math.max(2.1, sy * 0.55 + 2.35),
-        Math.max(5.5, Math.min(11.8, sz + 5.8))
-      );
-      this.camTargetLook.set(sx * 0.85, Math.max(0.6, sy * 0.72), sz * 0.85);
+    // Non-contiguous jump (rewind/seek): never fire audio or stale burst FX
+    const maxStep = Math.max(24, Math.ceil(this.speed * 20));
+    if (fIdx < prev || fIdx - prev > maxStep) {
+      this.lastFrameIdxForEvents = fIdx;
+      return;
     }
 
-    const lerpRate = 1 - Math.exp(-dt * (this.cameraMode === 'follow' ? 4.8 : 4.2));
-    this.camera.position.lerp(this.camTargetPos, lerpRate);
-    this.camCurLook.lerp(this.camTargetLook, lerpRate);
-    this.camera.lookAt(this.camCurLook);
-  }
+    const eventsMap = this.adapter.rawReplay.eventsByFrame;
+    for (let k = prev + 1; k <= fIdx; k++) {
+      const evs = eventsMap.get(k);
+      if (!evs || evs.length === 0) continue;
 
-  _renderCurrentFrame(dt) {
-    if (!this.replay) return;
-    const sample = this.replay.sampleFrame(this.framePos);
-    const fIdx = sample.frameIndex;
+      const hasEndEvent = evs.some((e) => e.type === 'game_end' || e.type === 'match_end');
 
-    // Trigger point landing ripples once when stepping across point frames
-    if (fIdx !== this.lastFrameIdxForEvents) {
-      const evs = this.replay.eventsByFrame.get(fIdx) || [];
       for (const ev of evs) {
-        if (ev.type === 'point' && ev.landing_pos) {
+        if (ev.type === 'hit' || ev.type === 'serve') {
+          const { isSmash } = this.fx.triggerHit({
+            pos: ev.pos,
+            vel: ev.vel,
+            speed: ev.speed || 0,
+            shotType: ev.shot_type,
+          });
+          this.sound.playHit({
+            speed: ev.speed || 16,
+            shotType: ev.shot_type,
+            isMishit: Boolean(ev.is_mishit),
+            pos: ev.pos,
+          });
+
+          if (isSmash) {
+            this.shuttleSys.triggerFlash(0.12);
+            this.cameraRig.triggerShake(0.095, 0.15);
+            // Non-destructive visual-only hit-stop (50ms), disabled above 1.5x or while scrubbing
+            if (this.speed <= 1.5 && !this.hud.isScrubbing) {
+              this.hitStopRemaining = 0.05;
+            }
+          }
+        } else if (ev.type === 'point') {
           const isIn = ev.reason === 'in_bounds';
-          this.arena.showLandingRipple(ev.landing_pos[0], ev.landing_pos[2], isIn);
+          if (ev.landing_pos) {
+            this.fx.triggerLanding(ev.landing_pos[0], ev.landing_pos[2], isIn);
+          }
+          const s0 = ev.score?.[0] ?? 0;
+          const s1 = ev.score?.[1] ?? 0;
+          const maxS = Math.max(s0, s1);
+          const diff = Math.abs(s0 - s1);
+          const isBigPoint = hasEndEvent || (maxS >= 20 && diff >= 1) || maxS >= 29;
+          this.sound.playPoint({ isInBounds: isIn, isBigPoint });
         }
       }
+    }
+
+    this.lastFrameIdxForEvents = fIdx;
+  }
+
+  _renderCurrentFrame(dt, allowLiveTriggers = true) {
+    if (!this.adapter) return;
+    const snap = this.adapter.sample(this.framePos);
+    const fIdx = snap.frameIndex;
+
+    if (snap.isTeleport) {
+      this.fx.clearTrail();
+      this.cameraRig.clearShake();
+      this.hitStopRemaining = 0;
+    }
+
+    if (allowLiveTriggers && this.isPlaying) {
+      this._processLiveEvents(fIdx);
+    } else {
       this.lastFrameIdxForEvents = fIdx;
     }
 
-    // Update shuttle & ribbon trail
-    const target = this.replay.getActiveTargetAt(fIdx);
+    // Update shuttle & ground height projection dot
     this.shuttleSys.update({
-      shuttle: sample.shuttle,
-      target,
+      shuttle: snap.shuttle,
+      target: snap.activeTarget,
       camera: this.camera,
       dt: this.isPlaying ? dt * this.speed : dt,
-      isTeleport: sample.isTeleport,
+      isTeleport: snap.isTeleport,
       timeSec: this.elapsed,
     });
 
-    // Update both articulated players with shot-specific animations
+    // Update stylized players via read-only adapted player snapshots
     for (let i = 0; i < 2; i++) {
-      const activeShot = this.replay.getPlayerActiveShot(i, fIdx);
-      const nextShot = this.replay.getPlayerNextShot(i, fIdx);
+      const pSnap = snap.players[i];
       this.players[i].update({
-        pState: sample.players[i],
-        activeShot,
-        nextShot,
-        shuttle: sample.shuttle,
+        pState: pSnap,
+        activeShot: pSnap.activeShot,
+        nextShot: pSnap.nextShot,
+        shuttle: snap.shuttle,
         timeSec: this.elapsed,
-        sampleTime: sample.t,
+        sampleTime: snap.timeSec,
         dt,
-        isTeleport: sample.isTeleport,
+        isTeleport: snap.isTeleport,
         frameIdx: fIdx,
       });
     }
 
-    // Update HUD & in-arena 3D scoreboard
-    const hudInfo = this.hud.update(sample);
+    // Update manga FX (speed-colored ribbon trail, shockwaves, speed lines, sparks, ripples)
+    this.fx.update({
+      shuttle: snap.shuttle,
+      camera: this.camera,
+      dt,
+      isTeleport: snap.isTeleport,
+      isPlaying: this.isPlaying && !this.hud.isScrubbing,
+    });
+
+    // Update existing HUD without modifying its contract, and sync wall scoreboard
+    const hudInfo = this.hud.update(snap.rawSample);
     if (hudInfo) {
       const sn = hudInfo.scoreSnapshot;
       const spdRounded = Math.round(hudInfo.lastShotSpeedKmh);
-      const bKey = `${this.replay.meta.match_id}-${sn.score[0]}-${sn.score[1]}-${sn.games[0]}-${sn.games[1]}-${sn.server}-${spdRounded}`;
+      const bKey = `${this.adapter.meta.matchId}-${sn.score[0]}-${sn.score[1]}-${sn.games[0]}-${sn.games[1]}-${sn.server}-${spdRounded}`;
       if (bKey !== this.lastArenaBoardKey) {
         this.lastArenaBoardKey = bKey;
         this.arena.scoreboard.update(
-          this.replay.players[0].name,
-          this.replay.players[1].name,
+          this.adapter.players[0].name,
+          this.adapter.players[1].name,
           sn.score,
           sn.games,
           sn.server,
@@ -473,8 +635,8 @@ class BadmintonReplayApp {
       }
     }
 
-    // Update camera smoothly
-    this._updateCamera(dt, sample);
+    // Smooth cinema camera rig update
+    this.cameraRig.update(dt, snap);
   }
 
   _animate() {
@@ -482,19 +644,34 @@ class BadmintonReplayApp {
     const rawDt = Math.min(0.05, this.clock.getDelta());
     this.elapsed += rawDt;
 
-    if (this.replay) {
-      if (this.isPlaying) {
-        this.framePos += rawDt * this.replay.fps * this.speed;
-        if (this.framePos >= this.replay.totalFrames - 1) {
-          this.framePos = this.replay.totalFrames - 1;
-          this.isPlaying = false;
-          this.hud.setPlaying(false);
+    if (this.adapter) {
+      if (this.isPlaying && !this.hud.isScrubbing) {
+        // Non-destructive visual-only hit-stop: briefly pause frame advancement
+        // without altering timeline math; disabled automatically at >1.5x speed.
+        if (this.hitStopRemaining > 0 && this.speed <= 1.5) {
+          this.hitStopRemaining = Math.max(0, this.hitStopRemaining - rawDt);
+        } else {
+          this.hitStopRemaining = 0;
+          this.framePos += rawDt * this.adapter.fps * this.speed;
+          if (this.framePos >= this.adapter.totalFrames - 1) {
+            if (this.portalView === 'landing') {
+              // Loop demo match silently in the background while on Landing Portal
+              this.framePos = 0;
+              this.lastFrameIdxForEvents = -1;
+              this.fx.clearTrail();
+            } else {
+              this.framePos = this.adapter.totalFrames - 1;
+              this.isPlaying = false;
+              this.hud.setPlaying(false);
+            }
+          }
         }
+      } else {
+        this.hitStopRemaining = 0;
       }
-      this._renderCurrentFrame(rawDt);
+      this._renderCurrentFrame(rawDt, true);
     } else {
-      // Gentle idle arena orbit before replay arrives
-      this._updateCamera(rawDt, null);
+      this.cameraRig.update(rawDt, null);
     }
 
     this.arena.updateEffects(rawDt);
@@ -503,5 +680,16 @@ class BadmintonReplayApp {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  window.__badmintonApp = new BadmintonReplayApp();
+  try {
+    window.__badmintonApp = new BadmintonReplayApp();
+  } catch (error) {
+    console.error('3D 球馆初始化失败（环境可能不支持 WebGL）：', error);
+    const loader = document.getElementById('loader-status');
+    if (loader) {
+      loader.textContent = '当前浏览器无法创建 WebGL 场景；回放渲染不可用，请回到教练室查看文字数据与比赛记录。';
+      loader.classList.remove('hidden');
+    }
+    const portal = document.getElementById('landing-portal');
+    if (portal) portal.style.pointerEvents = 'none';
+  }
 });

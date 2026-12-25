@@ -221,6 +221,12 @@ class AdaptiveBot(BaseBot):
 
     # 预判安全边际（米）：落在边线/底线外侧超过该值才放弃追球
     OUT_MARGIN = _OUT_MARGIN
+    # 均势/稳定回位时的中高后场球目标峰值（米）；极端被动/低点仍用默认高远或挑球。
+    MID_APEX_M = 3.80
+    MID_APEX_DEEP_M = 4.00
+    # 均势过渡球触发周期（0 表示关闭该分支的过渡球）。
+    HIGH_CLEAR_PERIOD = 8
+    MID_CLEAR_PERIOD = 3
 
     def __init__(self) -> None:
         self._seed = 42
@@ -710,11 +716,20 @@ class AdaptiveBot(BaseBot):
             z = -4.45
         return x, z
 
-    def _hit(self, shot_type: ShotType, tx: float, tz: float, face_angle: float = 0.0) -> Action:
+    def _hit(
+        self,
+        shot_type: ShotType,
+        tx: float,
+        tz: float,
+        face_angle: float = 0.0,
+        target_apex_m: Optional[float] = None,
+    ) -> Action:
         tx = _clamp(tx, -(_COURT_HALF_W - 0.35), _COURT_HALF_W - 0.35)
         tz = _clamp(tz, -(_COURT_HALF_L - 0.35), -1.05)
         self._flight = "to_opp"
-        return Action.hit(shot_type, tx, tz, face_angle)
+        if shot_type != ShotType.CLEAR:
+            target_apex_m = None
+        return Action.hit(shot_type, tx, tz, face_angle, target_apex_m=target_apex_m)
 
     def _choose_shot(self, obs: Observation) -> Action:
         sh = obs.shuttle
@@ -739,7 +754,7 @@ class AdaptiveBot(BaseBot):
         dist_home = math.hypot(me.x - prof["ready_x"], me.z - prof["ready_z"])
         out_of_position = dist_home >= 2.35
 
-        def fire(shot_type: ShotType) -> Action:
+        def fire(shot_type: ShotType, target_apex_m: Optional[float] = None) -> Action:
             fa = self._face_angle_for(shot_type, obs, out_of_position, opp_stunned)
             if shot_type == ShotType.SMASH:
                 tx, tz = self._target_smash(side, opp, obs, fa)
@@ -751,7 +766,7 @@ class AdaptiveBot(BaseBot):
                 tx, tz = self._target_fast_deep(side, obs, fa)
             else:
                 tx, tz = self._target_deep(side, obs, shot_type, fa)
-            return self._hit(shot_type, tx, tz, fa)
+            return self._hit(shot_type, tx, tz, fa, target_apex_m)
 
         # ---------------- 高点球：杀 / 吊 / 高远 ----------------
         if y >= 1.78:
@@ -770,7 +785,10 @@ class AdaptiveBot(BaseBot):
 
             # 自身失位远离中心且对手站位良好：用开拍高远争取回位时间，避免 0.50s 杀球硬直被反抓空当
             if out_of_position and not opp_front and not opp_stunned and me.stamina < 55.0:
-                return fire(ShotType.CLEAR)
+                if me.stamina < 22.0 or dist_home > 3.20:
+                    # 极端低体/远失位：保留默认极高防守高远。
+                    return fire(ShotType.CLEAR)
+                return fire(ShotType.CLEAR, self.MID_APEX_DEEP_M)
 
             if opp_front:
                 # 对手压网或前冲：直接攻击其后场空当
@@ -794,6 +812,15 @@ class AdaptiveBot(BaseBot):
             if power_hitter and not lifter and self._attack_counter % 3 == 1:
                 # 对手是强攻型：插入刁钻吊球破坏其高点进攻节奏
                 return fire(ShotType.DROP)
+
+            if (
+                self.HIGH_CLEAR_PERIOD > 0
+                and not opp_front
+                and not opp_deep
+                and self._attack_counter % self.HIGH_CLEAR_PERIOD == 0
+            ):
+                # 均势高点过渡：中高后场球重置节奏，避免每拍都硬杀/重吊。
+                return fire(ShotType.CLEAR, self.MID_APEX_M)
 
             if me.stamina >= 14.0:
                 return fire(ShotType.SMASH)
@@ -823,7 +850,9 @@ class AdaptiveBot(BaseBot):
         if opp_front:
             if me.z <= 5.20:
                 return fire(ShotType.DRIVE)
-            return fire(ShotType.CLEAR)
+            # 后场面对压网对手：中高弧线越过头顶压到底线，而非贴网平抽或极高挑球。
+            apex = self.MID_APEX_DEEP_M if y < 1.35 else self.MID_APEX_M
+            return fire(ShotType.CLEAR, apex)
 
         if opp_deep:
             if net_lover:
@@ -835,13 +864,16 @@ class AdaptiveBot(BaseBot):
         if net_lover:
             if y <= 1.55:
                 return fire(ShotType.DRIVE)
-            return fire(ShotType.CLEAR)
+            return fire(ShotType.CLEAR, self.MID_APEX_M)
         if power_hitter:
             if me.z <= 4.50 and self._attack_counter % 2 == 0:
                 return fire(ShotType.DROP)
             return fire(ShotType.DRIVE)
         if y <= 1.55:
             return fire(ShotType.DRIVE)
+        if self.MID_CLEAR_PERIOD > 0 and self._attack_counter % self.MID_CLEAR_PERIOD == 0:
+            # 均势中低点：用中高后场球过渡，保持稳定回位。
+            return fire(ShotType.CLEAR, self.MID_APEX_M)
         if self._attack_counter % 2 == 0:
             return fire(ShotType.DROP)
         return fire(ShotType.DRIVE)

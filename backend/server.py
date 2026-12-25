@@ -1,16 +1,4 @@
-"""Zero-dependency HTTP server for the Badminton AI Replay & Match Platform.
-
-Serves:
-  - frontend/ static assets at /
-  - contracts/ read-only static files at /contracts/
-  - GET  /api/replays           List replays in replays/ with metadata
-  - GET  /api/replays/{name}    Fetch a specific replay JSON
-  - GET  /api/bots              List available .py bots in bots/
-  - POST /api/run-match         Run a match from selected bot paths or uploaded source
-
-Usage:
-    python -m backend.server [--port 8000] [--host 127.0.0.1]
-"""
+"""Zero-dependency HTTP server for the badminton coach game."""
 
 from __future__ import annotations
 
@@ -20,350 +8,283 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
+import os
 from pathlib import Path
-import re
-import sys
-from typing import Any, List, Optional, Tuple
+from typing import Any
 from urllib.parse import unquote, urlparse
 
-from backend.engine import run_match
-from backend.runner import save_replay_json
-from backend.sandbox import (
-    DEFAULT_BOT_TIMEOUT_SEC,
-    load_bot_from_file,
-    load_bot_from_source,
-)
+from backend.game.rules import GameError
+from backend.game.service import GameService
+
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
-CONTRACTS_DIR = PROJECT_ROOT / "contracts"
-BOTS_DIR = PROJECT_ROOT / "bots"
-REPLAYS_DIR = PROJECT_ROOT / "replays"
-
-SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
-
+DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
+PROJECT_REPLAY_DIR = PROJECT_ROOT / "replays"
 mimetypes.add_type("application/javascript", ".js")
-mimetypes.add_type("application/javascript", ".mjs")
-mimetypes.add_type("application/json", ".json")
 mimetypes.add_type("text/css", ".css")
 
 
-def _safe_resolve_child(base_dir: Path, rel_path: str) -> Optional[Path]:
-    """Resolve rel_path strictly inside base_dir, rejecting path traversal."""
-    clean = rel_path.lstrip("/\\")
-    if not clean:
-        return base_dir.resolve()
+def _safe_child(base: Path, relative: str) -> Path | None:
     try:
-        base_resolved = base_dir.resolve()
-        target = (base_resolved / clean).resolve()
-        target.relative_to(base_resolved)
+        root = base.resolve()
+        target = (root / relative.lstrip("/\\")).resolve()
+        target.relative_to(root)
         return target
     except (ValueError, OSError):
         return None
 
 
-def _slugify(name: str, fallback: str = "bot") -> str:
-    stem = Path(name).stem if name else fallback
-    cleaned = SAFE_NAME_RE.sub("_", stem).strip("._-")
-    return cleaned[:40] or fallback
+class CoachGameHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = os.name != "nt"
+
+    def __init__(self, address: tuple[str, int], service: GameService) -> None:
+        super().__init__(address, CoachGameHandler)
+        self.game_service = service
 
 
-def list_bots_metadata(bots_dir: Path = BOTS_DIR) -> List[dict]:
-    """List available bot .py files in bots/."""
-    if not bots_dir.is_dir():
-        return []
-    items: List[dict] = []
-    for p in sorted(bots_dir.glob("*.py")):
-        if p.name.startswith("_"):
-            continue
-        rel = f"bots/{p.name}"
-        items.append(
-            {
-                "filename": p.name,
-                "name": p.stem,
-                "path": rel,
-                "size_bytes": p.stat().st_size,
-            }
-        )
-    return items
-
-
-def list_replays_metadata(replays_dir: Path = REPLAYS_DIR) -> List[dict]:
-    """List replay JSON files in replays/ sorted newest first with summary meta."""
-    if not replays_dir.is_dir():
-        return []
-    files = sorted(
-        replays_dir.glob("*.json"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    items: List[dict] = []
-    for p in files:
-        stat = p.stat()
-        entry: dict = {
-            "filename": p.name,
-            "url": f"/api/replays/{p.name}",
-            "size_bytes": stat.st_size,
-            "mtime": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        }
-        try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-            meta = data.get("meta", {})
-            entry.update(
-                {
-                    "match_id": meta.get("match_id", p.stem),
-                    "created_at": meta.get("created_at"),
-                    "best_of": meta.get("best_of"),
-                    "seed": meta.get("seed"),
-                    "players": meta.get("players", []),
-                    "final_score": meta.get("final_score"),
-                    "winner": meta.get("winner"),
-                    "total_frames": meta.get("total_frames"),
-                    "total_duration_sec": meta.get("total_duration_sec"),
-                }
-            )
-        except Exception as exc:
-            entry["error"] = str(exc)
-        items.append(entry)
-    return items
-
-
-def _load_bot_spec(
-    payload: dict,
-    slot: str,
-    bots_dir: Path = BOTS_DIR,
-) -> Tuple[Any, str, str]:
-    """Load one player's bot from either uploaded source or bots/ path."""
-    code = payload.get(f"{slot}_code") or payload.get(f"{slot}_source")
-    if isinstance(code, str) and code.strip():
-        label = str(payload.get(f"{slot}_name") or payload.get(f"{slot}_filename") or f"{slot}_upload")
-        bot, bot_cls = load_bot_from_source(code, label=_slugify(label, slot), display_name=Path(label).stem)
-        return (bot, bot_cls, _slugify(label, slot))
-
-    raw_path = payload.get(f"{slot}_path") or payload.get(slot)
-    if isinstance(raw_path, dict):
-        nested_code = raw_path.get("code") or raw_path.get("source")
-        if isinstance(nested_code, str) and nested_code.strip():
-            label = str(raw_path.get("name") or raw_path.get("filename") or f"{slot}_upload")
-            bot, bot_cls = load_bot_from_source(
-                nested_code, label=_slugify(label, slot), display_name=Path(label).stem
-            )
-            return (bot, bot_cls, _slugify(label, slot))
-        raw_path = raw_path.get("path")
-
-    if not isinstance(raw_path, str) or not raw_path.strip():
-        raise ValueError(f"Missing bot specification for {slot} (provide {slot}_path or {slot}_code)")
-
-    # Accept "bots/foo.py" or "foo.py"
-    cleaned = raw_path.replace("\\", "/").lstrip("/")
-    if cleaned.startswith("bots/"):
-        cleaned = cleaned[len("bots/") :]
-    target = _safe_resolve_child(bots_dir, cleaned)
-    if target is None or not target.is_file() or target.suffix != ".py":
-        raise FileNotFoundError(f"Bot file not found inside bots/: {raw_path}")
-
-    bot, bot_cls = load_bot_from_file(target)
-    return (bot, bot_cls, _slugify(target.name, slot))
-
-
-class BadmintonHTTPHandler(SimpleHTTPRequestHandler):
-    """HTTP handler serving static frontend/contracts and match REST API."""
-
-    protocol_version = "HTTP/1.1"
+class CoachGameHandler(SimpleHTTPRequestHandler):
+    server: CoachGameHTTPServer
 
     def log_message(self, format: str, *args: Any) -> None:
-        sys.stderr.write(f"[server] {self.address_string()} - {format % args}\n")
+        if args and "/api/" in str(args[0]):
+            super().log_message(format, *args)
 
-    def _send_cors_headers(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-
-    def _send_json(self, status: int, data: Any) -> None:
-        body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    def _json(self, status: int, value: dict[str, Any]) -> None:
+        body = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self._send_cors_headers()
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_file(self, file_path: Path, cache_control: str = "no-cache") -> None:
-        if not file_path.is_file():
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "File not found"})
+    def _file(self, target: Path, *, download_name: str | None = None) -> None:
+        if not target.is_file():
+            self._json(HTTPStatus.NOT_FOUND, {"error": {"code": "not_found", "message": "文件不存在。"}})
             return
-        mime, _ = mimetypes.guess_type(str(file_path))
-        if mime is None:
-            mime = "application/octet-stream"
+        body = target.read_bytes()
+        mime, _ = mimetypes.guess_type(str(target))
+        mime = mime or "application/octet-stream"
         if mime.startswith("text/") or mime in ("application/javascript", "application/json"):
-            content_type = f"{mime}; charset=utf-8"
-        else:
-            content_type = mime
-        data = file_path.read_bytes()
+            mime += "; charset=utf-8"
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", cache_control)
-        self._send_cors_headers()
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if download_name:
+            safe = download_name.replace('"', "")
+            self.send_header("Content-Disposition", f'attachment; filename="{safe}"')
         self.end_headers()
-        self.wfile.write(data)
+        self.wfile.write(body)
 
-    def do_OPTIONS(self) -> None:  # noqa: N802
-        self.send_response(HTTPStatus.NO_CONTENT)
-        self._send_cors_headers()
-        self.send_header("Content-Length", "0")
-        self.end_headers()
+    def _game_replay_labels(self) -> dict[str, str]:
+        labels: dict[str, str] = {}
+        state = self.server.game_service.state
+        if not isinstance(state, dict):
+            return labels
+        for entry in state.get("history", []):
+            if not isinstance(entry, dict):
+                continue
+            for game in entry.get("games", []):
+                if not isinstance(game, dict):
+                    continue
+                replay_id = game.get("replay_id")
+                if not isinstance(replay_id, str) or not replay_id:
+                    continue
+                player = game.get("player_name")
+                opponent = game.get("opponent_name")
+                score = game.get("score")
+                parts = [f"{player} vs {opponent}"] if player and opponent else []
+                if isinstance(score, list) and len(score) == 2:
+                    parts.append(f"{score[0]}:{score[1]}")
+                if parts:
+                    labels[replay_id] = " · ".join(parts)
+        return labels
+
+    @staticmethod
+    def _replay_entry(
+        target: Path,
+        replay_id: str,
+        *,
+        source: str,
+        source_label: str,
+        name: str | None = None,
+    ) -> dict[str, Any] | None:
+        try:
+            stat = target.stat()
+        except OSError:
+            return None
+        return {
+            "id": replay_id,
+            "filename": target.name,
+            "name": name or target.stem,
+            "source": source,
+            "source_label": source_label,
+            "size": stat.st_size,
+            "modified_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc)
+            .isoformat(timespec="seconds")
+            .replace("+00:00", "Z"),
+            "_mtime": stat.st_mtime,
+        }
+
+    def _list_replays(self) -> list[dict[str, Any]]:
+        entries: list[dict[str, Any]] = []
+        if PROJECT_REPLAY_DIR.is_dir():
+            for target in PROJECT_REPLAY_DIR.glob("*.json"):
+                if not target.is_file():
+                    continue
+                entry = self._replay_entry(
+                    target,
+                    f"replays/{target.name}",
+                    source="replays",
+                    source_label="本地文件",
+                )
+                if entry:
+                    entries.append(entry)
+
+        game_labels = self._game_replay_labels()
+        for target in self.server.game_service.store.replay_files():
+            entry = self._replay_entry(
+                target,
+                f"data-replays/{target.name}",
+                source="data-replays",
+                source_label="对局录像",
+                name=game_labels.get(target.stem),
+            )
+            if entry:
+                entries.append(entry)
+
+        entries.sort(key=lambda item: (item["_mtime"], item["filename"]), reverse=True)
+        for item in entries:
+            item.pop("_mtime", None)
+        return entries
+
+    def _resolve_replay(self, replay_id: str) -> Path | None:
+        source, separator, filename = replay_id.partition("/")
+        if not separator or not filename or "/" in filename or "\\" in filename:
+            return None
+        if source == "replays":
+            root = PROJECT_REPLAY_DIR
+        elif source == "data-replays":
+            root = self.server.game_service.store.replay_dir
+        else:
+            return None
+        target = _safe_child(root, filename)
+        if target is None or target.suffix.lower() != ".json" or not target.is_file():
+            return None
+        return target
 
     def do_GET(self) -> None:  # noqa: N802
-        parsed = urlparse(self.path)
-        path = unquote(parsed.path)
-
-        if path == "/api/bots":
-            self._send_json(HTTPStatus.OK, {"bots": list_bots_metadata()})
-            return
-
+        path = unquote(urlparse(self.path).path)
+        service = self.server.game_service
         if path == "/api/replays":
-            self._send_json(HTTPStatus.OK, {"replays": list_replays_metadata()})
+            self._json(HTTPStatus.OK, {"replays": self._list_replays()})
             return
-
         if path.startswith("/api/replays/"):
-            name = path[len("/api/replays/") :]
-            if not name or "/" in name or "\\" in name or not name.endswith(".json"):
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid replay filename"})
+            target = self._resolve_replay(path[len("/api/replays/"):])
+            if target is None:
+                self._json(
+                    HTTPStatus.NOT_FOUND,
+                    {"error": {"code": "replay_not_found", "message": "找不到这场回放。"}},
+                )
                 return
-            target = _safe_resolve_child(REPLAYS_DIR, name)
-            if target is None or not target.is_file():
-                self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Replay not found: {name}"})
-                return
-            self._send_file(target, cache_control="no-cache")
+            self._file(target)
             return
-
-        if path.startswith("/contracts/"):
-            rel = path[len("/contracts/") :]
-            target = _safe_resolve_child(CONTRACTS_DIR, rel)
-            if target is None or not target.is_file():
-                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Contract file not found"})
-                return
-            self._send_file(target, cache_control="no-cache")
+        if path == "/api/game/state":
+            self._json(HTTPStatus.OK, service.get_view())
             return
-
-        # Serve frontend static assets at /
-        rel = "index.html" if path in ("", "/") else path.lstrip("/")
-        target = _safe_resolve_child(FRONTEND_DIR, rel)
-        if target is not None and target.is_dir():
+        if path == "/api/game/export":
+            try:
+                body = service.export_save()
+            except GameError as exc:
+                self._error(exc)
+                return
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Disposition", 'attachment; filename="badminton-coach-save.json"')
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path.startswith("/api/game/replays/"):
+            replay_id = path[len("/api/game/replays/"):]
+            try:
+                target = service.replay_path(replay_id)
+            except GameError as exc:
+                self._error(exc)
+                return
+            self._file(target)
+            return
+        relative = "index.html" if path in ("", "/") else path.lstrip("/")
+        target = _safe_child(FRONTEND_DIR, relative)
+        if target is None:
+            self._json(HTTPStatus.NOT_FOUND, {"error": {"code": "not_found", "message": "页面不存在。"}})
+            return
+        if target.is_dir():
             target = target / "index.html"
-        if target is None or not target.is_file():
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Not found: {path}"})
-            return
-        self._send_file(target)
+        self._file(target)
 
     def do_POST(self) -> None:  # noqa: N802
-        parsed = urlparse(self.path)
-        path = unquote(parsed.path)
-        if path != "/api/run-match":
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Unknown endpoint: {path}"})
+        if urlparse(self.path).path != "/api/game/command":
+            self._json(HTTPStatus.NOT_FOUND, {"error": {"code": "not_found", "message": "接口不存在。"}})
             return
-
         try:
-            content_len = int(self.headers.get("Content-Length", "0"))
+            length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
+            length = 0
+        if not 0 < length <= 5 * 1024 * 1024:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": {"code": "invalid_body", "message": "请求内容过大或为空。"}})
             return
-
-        if content_len <= 0 or content_len > 2 * 1024 * 1024:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Request body size must be between 1B and 2MB"})
-            return
-
         try:
-            raw_body = self.rfile.read(content_len)
-            payload = json.loads(raw_body.decode("utf-8"))
-            if not isinstance(payload, dict):
-                raise ValueError("JSON body must be an object")
-        except Exception as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Invalid JSON body: {exc}"})
+            value = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._json(HTTPStatus.BAD_REQUEST, {"error": {"code": "invalid_json", "message": "请求不是有效的 JSON。"}})
             return
-
         try:
-            bot0, bot0_cls, slug0 = _load_bot_spec(payload, "p0")
-            bot1, bot1_cls, slug1 = _load_bot_spec(payload, "p1")
-            seed = int(payload.get("seed", 42))
-            best_of = int(payload.get("best_of", payload.get("bestOf", 1)))
-            if best_of not in (1, 3):
-                raise ValueError("best_of must be 1 or 3")
-            strict_mode = bool(payload.get("strict_mode", payload.get("strict", False)))
-            timeout_ms = float(payload.get("timeout_ms", DEFAULT_BOT_TIMEOUT_SEC * 1000.0))
-        except FileNotFoundError as exc:
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+            response = self.server.game_service.execute(value)
+        except GameError as exc:
+            self._error(exc)
             return
-        except Exception as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        except Exception:
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": {"code": "internal_error", "message": "服务器处理失败。"}})
             return
+        self._json(HTTPStatus.OK, response)
 
-        try:
-            replay, stats = run_match(
-                bot0,
-                bot1,
-                bot0_class=bot0_cls,
-                bot1_class=bot1_cls,
-                seed=seed,
-                best_of=best_of,
-                strict_mode=strict_mode,
-                timeout_sec=max(1.0, timeout_ms) / 1000.0,
-                use_thread_timeout=True,
-            )
-            REPLAYS_DIR.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-            filename = f"{stamp}_{slug0}_vs_{slug1}_s{seed}.json"
-            out_path = REPLAYS_DIR / filename
-            save_replay_json(replay, out_path)
-        except Exception as exc:
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Simulation failed: {exc}"})
-            return
-
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "filename": filename,
-                "url": f"/api/replays/{filename}",
-                "meta": replay["meta"],
-                "stats": {
-                    "elapsed_wall_sec": round(stats.elapsed_wall_sec, 4),
-                    "total_frames": stats.total_frames,
-                    "total_duration_sec": stats.total_duration_sec,
-                    "rallies": stats.rallies,
-                    "avg_rally_shots": round(stats.avg_rally_shots, 2),
-                    "winners": stats.winners,
-                    "unforced_errors": stats.unforced_errors,
-                    "mishits": stats.mishits,
-                    "warnings": stats.warnings[:10],
-                },
-                "replay": replay,
-            },
-        )
+    def _error(self, exc: GameError) -> None:
+        self._json(exc.status, {"error": {"code": exc.code, "message": exc.message}})
 
 
-def create_server(host: str = "127.0.0.1", port: int = 8000) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), BadmintonHTTPHandler)
+def create_server(
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    *,
+    data_dir: str | Path = DEFAULT_DATA_DIR,
+    service: GameService | None = None,
+) -> CoachGameHTTPServer:
+    return CoachGameHTTPServer((host, port), service or GameService(data_dir))
 
 
-def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Start the Badminton AI Replay HTTP server.")
-    parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
-    parser.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000)")
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="启动羽毛球教练养成游戏")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR))
     args = parser.parse_args(argv)
-
-    server = create_server(args.host, args.port)
-    print(f"Badminton AI Replay Server listening on http://{args.host}:{args.port}")
+    server = create_server(args.host, args.port, data_dir=args.data_dir)
+    print(f"羽毛球教练养成游戏已启动：http://{args.host}:{server.server_port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down server...")
+        print("\n正在关闭服务器……")
     finally:
         server.server_close()
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

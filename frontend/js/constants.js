@@ -75,23 +75,43 @@ export const POINT_REASON_LABELS = {
 
 export const TEAM_COLORS = [
   {
-    primary: 0x0ea5e9,
-    secondary: 0x0f172a,
-    accent: 0x38bdf8,
-    hex: '#38bdf8',
-    skin: 0xe6b89c,
-    shoe: 0xe2e8f0,
+    primary: 0xe8533f,     // P1 朱红
+    secondary: 0x2a2f3a,   // 深炭灰短裤
+    accent: 0xff8573,
+    trim: 0xfff8f2,
+    hex: '#E8533F',
+    skin: 0xf2cfb6,
+    hair: 0x26212c,
+    shoe: 0xfaf7f2,
+    shoeAccent: 0xe8533f,
     number: '01',
   },
   {
-    primary: 0xf43f5e,
-    secondary: 0x1e293b,
-    accent: 0xfb7185,
-    hex: '#fb7185',
-    skin: 0xdca785,
-    shoe: 0xfef2f2,
+    primary: 0x2563eb,     // P2 钴蓝
+    secondary: 0x1f2937,   // 深海军灰短裤
+    accent: 0x60a5fa,
+    trim: 0xf4f8fc,
+    hex: '#2563EB',
+    skin: 0xebc4a6,
+    hair: 0x2d241e,
+    shoe: 0xf7f9fc,
+    shoeAccent: 0x2563eb,
     number: '02',
   },
 ];
 
-export const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 2, 4];
+export const ANIME_GYM_PALETTE = {
+  fogColor: 0xf5efe6,
+  bgColor: 0xf5efe6,
+  sunColor: 0xfff0d4,
+  hemiSky: 0xd8ecff,
+  hemiGround: 0xb88655,
+  courtGreen: '#2F8F76',
+  woodLight: '#D79E63',
+  woodDark: '#C28247',
+  wallUpper: 0xf3ece0,
+  wallTrim: 0xd9cbb8,
+  lineWhite: 0xffffff,
+};
+
+export const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 1.5, 2, 4];

@@ -105,6 +105,7 @@ class Action:
     target_z: float = 0.0
     shot_type: Optional[ShotType] = None
     face_angle: float = 0.0
+    target_apex_m: Optional[float] = None
 
     def __post_init__(self) -> None:
         fa = float(self.face_angle)
@@ -112,6 +113,13 @@ class Action:
             raise ValueError(f"face_angle must be finite, got {self.face_angle}")
         clamped = min(FACE_ANGLE_MAX_DEG, max(FACE_ANGLE_MIN_DEG, fa))
         object.__setattr__(self, "face_angle", clamped)
+        if self.target_apex_m is not None:
+            apex = float(self.target_apex_m)
+            if not math.isfinite(apex) or apex <= 0.0:
+                raise ValueError(
+                    f"target_apex_m must be a finite positive height, got {self.target_apex_m}"
+                )
+            object.__setattr__(self, "target_apex_m", apex)
 
     @classmethod
     def stay(cls) -> "Action":
@@ -134,6 +142,7 @@ class Action:
         target_x: float,
         target_z: float,
         face_angle: float = 0.0,
+        target_apex_m: Optional[float] = None,
     ) -> "Action":
         """Hit the shuttlecock with shot_type aiming at (target_x, target_z).
 
@@ -142,6 +151,8 @@ class Action:
           0  = square face (neutral, default legacy behavior)
           >0 = open/lofted face (higher arc & net clearance, slower arrival)
           <0 = closed/descending face (flatter & faster arrival, tighter net margin)
+        target_apex_m optionally requests a specific trajectory apex height (meters,
+        measured from the ground). None keeps the legacy fixed-angle behavior.
         """
         st = shot_type if isinstance(shot_type, ShotType) else ShotType(str(shot_type))
         tx = float(target_x)
@@ -152,7 +163,21 @@ class Action:
         if not math.isfinite(fa):
             raise ValueError(f"face_angle must be finite, got {face_angle}")
         fa = min(FACE_ANGLE_MAX_DEG, max(FACE_ANGLE_MIN_DEG, fa))
-        return cls(kind=ActionType.HIT, target_x=tx, target_z=tz, shot_type=st, face_angle=fa)
+        apex_val: Optional[float] = None
+        if target_apex_m is not None:
+            apex_val = float(target_apex_m)
+            if not math.isfinite(apex_val) or apex_val <= 0.0:
+                raise ValueError(
+                    f"target_apex_m must be a finite positive height, got {target_apex_m}"
+                )
+        return cls(
+            kind=ActionType.HIT,
+            target_x=tx,
+            target_z=tz,
+            shot_type=st,
+            face_angle=fa,
+            target_apex_m=apex_val,
+        )
 
 
 class BaseBot:

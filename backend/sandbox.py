@@ -113,8 +113,15 @@ def denormalize_action(action: Action, side: int) -> Action:
     if action.kind == ActionType.MOVE_TO:
         return Action.move_to(wx, wz)
     if action.kind == ActionType.HIT and action.shot_type is not None:
-        # face_angle is a player-local loft tilt, invariant under the 180-deg yaw mirror.
-        return Action.hit(action.shot_type, wx, wz, action.face_angle)
+        # face_angle and target_apex_m are player-local trajectory parameters,
+        # invariant under the 180-deg yaw mirror.
+        return Action.hit(
+            action.shot_type,
+            wx,
+            wz,
+            action.face_angle,
+            target_apex_m=action.target_apex_m,
+        )
     return Action.stay()
 
 

@@ -16,3 +16,6 @@ venv/
 *.log
 .DS_Store
 Thumbs.db
+
+# Local coach profile and generated game replays
+/data/

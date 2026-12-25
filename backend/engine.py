@@ -33,6 +33,7 @@ from backend.physics import (
     rk4_step_3d,
     SERVE_HEIGHT_Y,
     ShuttleState,
+    SMASH_WINDUP_TIME,
     solve_shot_velocity,
     STAMINA_MAX,
     STAMINA_RALLY_RECOVERY,
@@ -235,6 +236,7 @@ class MatchEngine:
                 and (last_hitter != player_id)
                 and reaction_ready
                 and (me.recovery_left <= 0.0)
+                and (me.windup_left <= 0.0)
                 and is_shuttle_in_reach(me, self.shuttle.pos(), 1.0)
             )
         else:
@@ -346,6 +348,7 @@ class MatchEngine:
 
         shot_type = ShotType.SERVE_SHORT
         face_angle = 0.0
+        target_apex_m: Optional[float] = None
         world_tx, world_tz = self._safe_default_serve_target(server_side, service_court)
 
         if not failed and raw_action.kind == ActionType.HIT and raw_action.shot_type in SERVE_SHOT_TYPES:
@@ -354,6 +357,7 @@ class MatchEngine:
             world_tx = world_action.target_x
             world_tz = world_action.target_z
             face_angle = world_action.face_angle
+            target_apex_m = world_action.target_apex_m
         elif not failed and self.strict_mode:
             new_game = self._award_point(1 - server, "fault", 1, self.shuttle.pos(), is_winner=False)
             return (True, 1, new_game)
@@ -370,6 +374,7 @@ class MatchEngine:
             rng=self.rng,
             noise_enabled=True,
             face_angle=face_angle,
+            target_apex_m=target_apex_m,
         )
 
         srv_player.stamina = max(0.0, srv_player.stamina - sol.stamina_cost)
@@ -421,6 +426,7 @@ class MatchEngine:
         # Advance 1 decision frame immediately after serve event so frame+1 shows flight
         actions: List[Action] = [Action.stay(), Action.stay()]
         hit_consumed: List[bool] = [False, False]
+        pending_windup: Optional[Dict[str, object]] = None
 
         while len(self.frames) < self.max_total_frames:
             # 120 Hz physics substeps (2 per 60 Hz frame)
@@ -443,129 +449,181 @@ class MatchEngine:
                 def_side = self.rules.player_sides[defender]
                 def_action = actions[defender]
 
+                def _find_hit_in_zone() -> Optional[Tuple[float, Tuple[float, float, float]]]:
+                    clipped = clip_segment_to_hit_zone(p0_pos, p1_pos, def_side)
+                    if clipped is None:
+                        return None
+                    t_enter, t_exit, seg_p0, seg_p1 = clipped
+                    sub_hit = swept_segment_cylinder_intersect(
+                        seg_p0,
+                        seg_p1,
+                        def_player.x,
+                        def_player.z,
+                        REACH_HORIZ_RADIUS,
+                        REACH_Y_MIN,
+                        REACH_Y_MAX,
+                    )
+                    if sub_hit is None:
+                        return None
+                    tau_sub, hpos = sub_hit
+                    return (t_enter + tau_sub * (t_exit - t_enter), hpos)
+
                 hit_occurred = False
-                if (
+                exec_action: Optional[Action] = None
+                exec_tau = 0.0
+                exec_pos: Optional[Tuple[float, float, float]] = None
+                exec_windup_ratio = 1.0
+
+                if pending_windup is not None and pending_windup["player"] == defender:
+                    elapsed_w = float(pending_windup["elapsed"]) + DT
+                    duration_w = float(pending_windup["duration"])
+                    pending_windup["elapsed"] = elapsed_w
+                    hit_info = _find_hit_in_zone()
+                    if hit_info is not None:
+                        pending_windup["last_pos"] = hit_info[1]
+                        pending_windup["last_tau"] = hit_info[0]
+                        if elapsed_w >= duration_w - 1e-9:
+                            exec_action = pending_windup["action"]  # type: ignore[assignment]
+                            exec_tau, exec_pos = hit_info
+                            exec_windup_ratio = 1.0
+                            pending_windup = None
+                    else:
+                        # Shuttle is leaving reach before windup finishes: strike rushed
+                        # from the last in-reach position with partial windup ratio.
+                        exec_action = pending_windup["action"]  # type: ignore[assignment]
+                        exec_pos = pending_windup["last_pos"]  # type: ignore[assignment]
+                        exec_tau = 0.0
+                        exec_windup_ratio = clamp(
+                            max(0.0, elapsed_w - DT) / max(duration_w, 1e-6),
+                            0.0,
+                            1.0,
+                        )
+                        pending_windup = None
+                elif (
                     not hit_consumed[defender]
                     and def_action.kind == ActionType.HIT
                     and def_action.shot_type is not None
                     and def_player.recovery_left <= 0.0
                     and (self.sim_time - last_hit_time) >= REACTION_TIME - 1e-9
                 ):
-                    # Contact is only legal in the defender's own half, at least
-                    # HIT_ZONE_MIN_Z past the net plane (net-front dead zone).
-                    hit_info = None
-                    clipped = clip_segment_to_hit_zone(p0_pos, p1_pos, def_side)
-                    if clipped is not None:
-                        t_enter, t_exit, seg_p0, seg_p1 = clipped
-                        sub_hit = swept_segment_cylinder_intersect(
-                            seg_p0,
-                            seg_p1,
-                            def_player.x,
-                            def_player.z,
-                            REACH_HORIZ_RADIUS,
-                            REACH_Y_MIN,
-                            REACH_Y_MAX,
-                        )
-                        if sub_hit is not None:
-                            tau_sub, hit_pos = sub_hit
-                            tau_hit = t_enter + tau_sub * (t_exit - t_enter)
-                            hit_info = (tau_hit, hit_pos)
-
+                    hit_info = _find_hit_in_zone()
                     if hit_info is not None:
-                        tau_hit, hit_pos = hit_info
-                        hit_occurred = True
-                        hit_consumed[defender] = True
-                        reach_dist = math.hypot(hit_pos[0] - def_player.x, hit_pos[2] - def_player.z)
-                        player_speed = math.hypot(def_player.vx, def_player.vz)
-                        req_shot = def_action.shot_type
-                        if req_shot in SERVE_SHOT_TYPES:
-                            req_shot = ShotType.DRIVE
-
-                        sol = solve_shot_velocity(
-                            start_pos=hit_pos,
-                            target_x=def_action.target_x,
-                            target_z=def_action.target_z,
-                            shot_type=req_shot,
-                            stamina=def_player.stamina,
-                            reach_dist=reach_dist,
-                            player_speed=player_speed,
-                            rng=self.rng,
-                            noise_enabled=True,
-                            face_angle=def_action.face_angle,
-                        )
-
-                        def_player.stamina = max(0.0, def_player.stamina - sol.stamina_cost)
-                        def_player.trigger_swing(sol.recovery_time)
-                        if sol.is_mishit:
-                            self.stats.mishits[defender] += 1
-
-                        self.shuttle.x, self.shuttle.y, self.shuttle.z = hit_pos
-                        self.shuttle.vx, self.shuttle.vy, self.shuttle.vz = sol.vx, sol.vy, sol.vz
-
-                        self.events.append(
-                            {
-                                "frame": int(max(0, self.frame_idx)),
-                                "time": _round4(self.sim_time + tau_hit * DT),
-                                "type": "hit",
-                                "player": int(defender),
-                                "shot_type": sol.shot_type.value,
-                                "pos": [_round4(hit_pos[0]), _round4(hit_pos[1]), _round4(hit_pos[2])],
-                                "vel": [_round4(sol.vx), _round4(sol.vy), _round4(sol.vz)],
-                                "speed": _round4(max(1e-4, sol.speed)),
-                                "target": [_round4(sol.target_x), _round4(sol.target_z)],
-                                "is_mishit": bool(sol.is_mishit),
-                                "stamina_after": _round4(clamp(def_player.stamina, 0.0, 100.0)),
-                                "face_angle": _round4(sol.face_angle),
+                        if def_action.shot_type == ShotType.SMASH and SMASH_WINDUP_TIME > 0.0:
+                            pending_windup = {
+                                "player": defender,
+                                "action": def_action,
+                                "elapsed": 0.0,
+                                "duration": SMASH_WINDUP_TIME,
+                                "last_pos": hit_info[1],
+                                "last_tau": hit_info[0],
                             }
+                            def_player.start_windup(SMASH_WINDUP_TIME)
+                            hit_consumed[defender] = True
+                        else:
+                            exec_action = def_action
+                            exec_tau, exec_pos = hit_info
+                            exec_windup_ratio = 1.0
+
+                if exec_action is not None and exec_pos is not None:
+                    tau_hit = exec_tau
+                    hit_pos = exec_pos
+                    hit_occurred = True
+                    hit_consumed[defender] = True
+                    reach_dist = math.hypot(hit_pos[0] - def_player.x, hit_pos[2] - def_player.z)
+                    player_speed = math.hypot(def_player.vx, def_player.vz)
+                    req_shot = exec_action.shot_type
+                    assert req_shot is not None
+                    if req_shot in SERVE_SHOT_TYPES:
+                        req_shot = ShotType.DRIVE
+
+                    sol = solve_shot_velocity(
+                        start_pos=hit_pos,
+                        target_x=exec_action.target_x,
+                        target_z=exec_action.target_z,
+                        shot_type=req_shot,
+                        stamina=def_player.stamina,
+                        reach_dist=reach_dist,
+                        player_speed=player_speed,
+                        rng=self.rng,
+                        noise_enabled=True,
+                        face_angle=exec_action.face_angle,
+                        target_apex_m=exec_action.target_apex_m,
+                        windup_ratio=exec_windup_ratio,
+                    )
+
+                    def_player.stamina = max(0.0, def_player.stamina - sol.stamina_cost)
+                    def_player.trigger_swing(sol.recovery_time)
+                    if sol.is_mishit:
+                        self.stats.mishits[defender] += 1
+
+                    self.shuttle.x, self.shuttle.y, self.shuttle.z = hit_pos
+                    self.shuttle.vx, self.shuttle.vy, self.shuttle.vz = sol.vx, sol.vy, sol.vz
+
+                    self.events.append(
+                        {
+                            "frame": int(max(0, self.frame_idx)),
+                            "time": _round4(self.sim_time + tau_hit * DT),
+                            "type": "hit",
+                            "player": int(defender),
+                            "shot_type": sol.shot_type.value,
+                            "pos": [_round4(hit_pos[0]), _round4(hit_pos[1]), _round4(hit_pos[2])],
+                            "vel": [_round4(sol.vx), _round4(sol.vy), _round4(sol.vz)],
+                            "speed": _round4(max(1e-4, sol.speed)),
+                            "target": [_round4(sol.target_x), _round4(sol.target_z)],
+                            "is_mishit": bool(sol.is_mishit),
+                            "stamina_after": _round4(clamp(def_player.stamina, 0.0, 100.0)),
+                            "face_angle": _round4(sol.face_angle),
+                        }
+                    )
+
+                    last_hitter = defender
+                    last_hit_time = self.sim_time + tau_hit * DT
+                    is_serve_flight = False
+                    shuttle_crossed_net = False
+                    rally_shots += 1
+
+                    # Rally shot cap safeguard (SPEC.md §5.5)
+                    if rally_shots > MAX_RALLY_SHOTS:
+                        self.stats.lets += 1
+                        return (True, False)
+
+                    # Advance remaining fraction of substep
+                    rem_dt = (1.0 - tau_hit) * DT
+                    if rem_dt > 1e-6:
+                        r0 = self.shuttle.pos()
+                        rx, ry, rz, rvx, rvy, rvz = rk4_step_3d(
+                            self.shuttle.x,
+                            self.shuttle.y,
+                            self.shuttle.z,
+                            self.shuttle.vx,
+                            self.shuttle.vy,
+                            self.shuttle.vz,
+                            rem_dt,
                         )
-
-                        last_hitter = defender
-                        last_hit_time = self.sim_time + tau_hit * DT
-                        is_serve_flight = False
-                        shuttle_crossed_net = False
-                        rally_shots += 1
-
-                        # Rally shot cap safeguard (SPEC.md §5.5)
-                        if rally_shots > MAX_RALLY_SHOTS:
-                            self.stats.lets += 1
-                            return (True, False)
-
-                        # Advance remaining fraction of substep
-                        rem_dt = (1.0 - tau_hit) * DT
-                        if rem_dt > 1e-6:
-                            r0 = self.shuttle.pos()
-                            rx, ry, rz, rvx, rvy, rvz = rk4_step_3d(
-                                self.shuttle.x,
-                                self.shuttle.y,
-                                self.shuttle.z,
-                                self.shuttle.vx,
-                                self.shuttle.vy,
-                                self.shuttle.vz,
-                                rem_dt,
+                        r1 = (rx, ry, rz)
+                        cr, _, xc, yc, hn = check_net_crossing(r0, r1)
+                        if hn:
+                            self.shuttle.x, self.shuttle.y, self.shuttle.z = xc, max(0.0, yc), 0.0
+                            self.shuttle.vx = self.shuttle.vy = self.shuttle.vz = 0.0
+                            new_game = self._award_point(
+                                1 - last_hitter,
+                                "net",
+                                rally_shots,
+                                (xc, max(0.0, yc), 0.0),
+                                is_winner=False,
                             )
-                            r1 = (rx, ry, rz)
-                            cr, _, xc, yc, hn = check_net_crossing(r0, r1)
-                            if hn:
-                                self.shuttle.x, self.shuttle.y, self.shuttle.z = xc, max(0.0, yc), 0.0
-                                self.shuttle.vx = self.shuttle.vy = self.shuttle.vz = 0.0
-                                new_game = self._award_point(
-                                    1 - last_hitter,
-                                    "net",
-                                    rally_shots,
-                                    (xc, max(0.0, yc), 0.0),
-                                    is_winner=False,
-                                )
-                                return (False, new_game)
-                            if cr:
-                                shuttle_crossed_net = True
-                            self.shuttle.x, self.shuttle.y, self.shuttle.z = rx, ry, rz
-                            self.shuttle.vx, self.shuttle.vy, self.shuttle.vz = rvx, rvy, rvz
+                            return (False, new_game)
+                        if cr:
+                            shuttle_crossed_net = True
+                        self.shuttle.x, self.shuttle.y, self.shuttle.z = rx, ry, rz
+                        self.shuttle.vx, self.shuttle.vy, self.shuttle.vz = rvx, rvy, rvz
 
                 # If no hit happened, check net crossing and ground impact along p0 -> p1
                 if not hit_occurred:
                     # Whiff check on second substep if defender swung near shuttle
                     if (
                         sub == STEPS_PER_FRAME - 1
+                        and pending_windup is None
                         and not hit_consumed[defender]
                         and def_action.kind == ActionType.HIT
                         and def_player.recovery_left <= 0.0

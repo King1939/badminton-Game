@@ -1,0 +1,63 @@
+/* ============================================================================
+   GLOBAL DESIGN SYSTEM TOKENS
+   Japanese Sports Anime / Modern Editorial Poster Aesthetic
+   ============================================================================ */
+:root {
+  /* Core Surface & Atmosphere Tokens */
+  --bg-paper: #F6F3EC;
+  --bg-glass: rgba(250, 248, 242, 0.84);
+  --bg-glass-strong: rgba(250, 248, 242, 0.94);
+  --bg-subtle: rgba(20, 30, 48, 0.048);
+
+  /* Ink Typography Hierarchy */
+  --ink-primary: #141E30;
+  --ink-muted: #5B687E;
+  --ink-faint: #8A95A8;
+
+  /* Team & Tournament Accents */
+  --accent-p1: #E64833;
+  --accent-p1-soft: rgba(230, 72, 51, 0.12);
+  --accent-p2: #2563EB;
+  --accent-p2-soft: rgba(37, 99, 235, 0.12);
+  --accent-gold: #F59E0B;
+  --accent-gold-soft: rgba(245, 158, 11, 0.14);
+  --accent-emerald: #2F8F76;
+
+  /* Hairline Borders & Editorial Elevation */
+  --border-hairline: rgba(20, 30, 48, 0.12);
+  --border-strong: rgba(20, 30, 48, 0.22);
+  --shadow-editorial: 0 10px 32px rgba(20, 30, 48, 0.10), 0 1px 3px rgba(20, 30, 48, 0.06);
+  --shadow-soft: 0 4px 16px rgba(20, 30, 48, 0.07);
+  --blur-glass: blur(14px);
+
+  /* Geometry & Motion */
+  --radius-lg: 14px;
+  --radius-md: 10px;
+  --radius-sm: 7px;
+  --skew-sport: -8deg;
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Typography Families */
+  --font-sans: "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular, monospace;
+
+  /* Backward-compatible semantic aliases for HUD components */
+  --bg-canvas: var(--bg-paper);
+  --surface: var(--bg-glass);
+  --surface-strong: var(--bg-glass-strong);
+  --surface-subtle: var(--bg-subtle);
+  --border: var(--border-hairline);
+  --shadow: var(--shadow-editorial);
+  --shadow-sm: var(--shadow-soft);
+  --ink: var(--ink-primary);
+  --p0: var(--accent-p1);
+  --p0-soft: var(--accent-p1-soft);
+  --p1: var(--accent-p2);
+  --p1-soft: var(--accent-p2-soft);
+  --gold: var(--accent-gold);
+  --gold-soft: var(--accent-gold-soft);
+  --emerald: var(--accent-emerald);
+  --danger: var(--accent-p1);
+  --font: var(--font-sans);
+  --mono: var(--font-mono);
+}

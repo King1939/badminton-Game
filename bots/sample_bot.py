@@ -25,6 +25,8 @@ class SampleBot(BaseBot):
     # 归一化视角下的中心回位点（己方半场）
     CENTER_X = 0.0
     CENTER_Z = 3.40
+    # 均势/稳定回位时的中高后场球目标峰值（米）；极端被动仍用默认高远球。
+    MID_APEX_M = 3.80
 
     def act(self, obs: Observation) -> Action:
         if obs.phase == "SERVE":
@@ -74,7 +76,12 @@ class SampleBot(BaseBot):
             if opp.z < -3.60 and shuttle.y >= 1.35:
                 return Action.hit(ShotType.DROP, side * 1.95, -1.55, face_angle=-10.0)
             if opp.z > -2.80:
-                return Action.hit(ShotType.CLEAR, sharp_x, -6.10, face_angle=-10.0)
+                return Action.hit(
+                    ShotType.CLEAR,
+                    sharp_x,
+                    -6.10,
+                    target_apex_m=self.MID_APEX_M,
+                )
 
         # 对手退得很深：压拍劈吊其前场对角空当
         if opp.z < -4.20:
@@ -83,12 +90,24 @@ class SampleBot(BaseBot):
 
         # 对手压到网前或正在前冲：平高球压过头顶打底线反角
         if opp.z > -2.50 or opp_rushing_net:
-            return Action.hit(ShotType.CLEAR, sharp_x, -6.10, face_angle=-11.0)
+            return Action.hit(
+                ShotType.CLEAR,
+                sharp_x,
+                -6.10,
+                target_apex_m=self.MID_APEX_M,
+            )
 
         # 中场相持：按来球高度与自身站位选择过渡球及对应拍面
         if shuttle.y >= 1.75:
-            clear_face = 14.0 if (dist_center > 2.30 or me.stamina < 35.0) else 6.0
-            return Action.hit(ShotType.CLEAR, sharp_x, -6.00, face_angle=clear_face)
+            if dist_center > 2.30 or me.stamina < 35.0:
+                # 失位或低体力：开拍极高防守高远，争取回位时间。
+                return Action.hit(ShotType.CLEAR, sharp_x, -6.00, face_angle=14.0)
+            return Action.hit(
+                ShotType.CLEAR,
+                sharp_x,
+                -6.00,
+                target_apex_m=self.MID_APEX_M,
+            )
         if me.z <= 2.40 and shuttle.y >= 1.20:
             net_face = -5.0 if shuttle.y >= 1.50 else 9.0
             return Action.hit(ShotType.NET, side * 1.55, -1.25, face_angle=net_face)

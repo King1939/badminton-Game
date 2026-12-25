@@ -757,3 +757,207 @@ def test_engine_echoes_face_angle_in_events() -> None:
     for ev in hit_events:
         assert ev.get("face_angle") == pytest.approx(16.5)
     assert not stats.warnings or all("error" not in w.lower() for w in stats.warnings)
+
+
+# ---------------------------------------------------------------------------
+# 7. target_apex_m SDK validation / sandbox passthrough / engine wiring
+# ---------------------------------------------------------------------------
+
+
+def test_action_hit_target_apex_default_and_validation() -> None:
+    """Action.hit 的 target_apex_m 默认 None，合法正值保留，非有限或非正值抛错。"""
+    a_default = Action.hit(ShotType.CLEAR, 1.0, -5.0)
+    assert a_default.target_apex_m is None
+    assert Action.stay().target_apex_m is None
+
+    a_apex = Action.hit(ShotType.CLEAR, 1.0, -5.0, face_angle=6.0, target_apex_m=3.8)
+    assert a_apex.target_apex_m == pytest.approx(3.8)
+    assert a_apex.face_angle == pytest.approx(6.0)
+    assert Action(kind=ActionType.HIT, shot_type=ShotType.CLEAR, target_apex_m=4.1).target_apex_m == pytest.approx(4.1)
+
+    for bad in (math.nan, math.inf, -math.inf, 0.0, -0.5):
+        with pytest.raises(ValueError):
+            Action.hit(ShotType.CLEAR, 0.0, -5.0, target_apex_m=bad)
+        with pytest.raises(ValueError):
+            Action(kind=ActionType.HIT, shot_type=ShotType.CLEAR, target_apex_m=bad)
+
+
+def test_denormalize_action_preserves_target_apex_on_both_sides() -> None:
+    """world 坐标转换后 target_apex_m 不丢失且不随半场镜像翻转。"""
+    for side in (1, -1):
+        action = Action.hit(ShotType.CLEAR, 1.25, -5.6, face_angle=8.0, target_apex_m=3.8)
+        world_action = sandbox.denormalize_action(action, side)
+        assert world_action.kind == ActionType.HIT
+        assert world_action.shot_type == ShotType.CLEAR
+        assert world_action.target_x == pytest.approx(side * 1.25)
+        assert world_action.target_z == pytest.approx(side * -5.6)
+        assert world_action.face_angle == pytest.approx(8.0)
+        assert world_action.target_apex_m == pytest.approx(3.8)
+
+    # 未设置该字段时仍为 None
+    plain = sandbox.denormalize_action(Action.hit(ShotType.CLEAR, 1.0, -5.0), -1)
+    assert plain.target_apex_m is None
+
+
+class _ApexClearBot(BaseBot):
+    """Custom bot that always plays CLEAR with a 3.8 m target apex in rallies."""
+
+    name = "ApexClearBot"
+    target_apex_m = 3.8
+
+    def act(self, obs: Any) -> Action:
+        if obs.phase == "SERVE" and obs.is_my_serve:
+            tx = -1.2 if obs.service_court == "right" else 1.2
+            return Action.hit(ShotType.SERVE_SHORT, tx, -2.6)
+        if obs.phase != "RALLY":
+            return Action.stay()
+        if obs.can_hit:
+            return Action.hit(
+                ShotType.CLEAR, 0.0, -5.5, target_apex_m=self.target_apex_m
+            )
+        sh = obs.shuttle
+        if sh.vz > 0.20 or (sh.z > 0.50 and sh.vz > -0.50):
+            return Action.move_to(
+                max(-2.3, min(2.3, sh.x + sh.vx * 0.15)),
+                max(0.90, min(6.2, sh.z + sh.vz * 0.15)),
+            )
+        return Action.move_to(0.0, 3.4)
+
+
+def _flight_peak(pos: list[float], vel: list[float]) -> float:
+    x, y, z = pos
+    vx, vy, vz = vel
+    peak = y
+    for _ in range(1500):
+        nx, ny, nz, nvx, nvy, nvz = physics.rk4_step_3d(x, y, z, vx, vy, vz, physics.DT)
+        if ny > peak:
+            peak = ny
+        if ny <= 0.0:
+            break
+        x, y, z, vx, vy, vz = nx, ny, nz, nvx, nvy, nvz
+    return peak
+
+
+def test_engine_passes_target_apex_through_to_clear_flights() -> None:
+    """最小自定义 bot 通过 MatchEngine 验证 target_apex_m 透传到 CLEAR 轨迹。"""
+    replay, stats = engine.run_match(
+        _ApexClearBot(),
+        _ApexClearBot(),
+        bot0_class="tests.ApexClearBot",
+        bot1_class="tests.ApexClearBot",
+        seed=7,
+        best_of=1,
+        use_thread_timeout=False,
+    )
+    _assert_valid_replay(replay, "engine_target_apex")
+
+    clear_hits = [
+        ev for ev in replay["events"] if ev["type"] == "hit" and ev["shot_type"] == "CLEAR"
+    ]
+    assert clear_hits, "expected at least one CLEAR rally hit"
+
+    peaks = [_flight_peak(ev["pos"], ev["vel"]) for ev in clear_hits]
+    near_target = [p for p in peaks if abs(p - 3.8) <= 0.15]
+    # The requested 3.8 m apex reaches the flight for the vast majority of hits;
+    # only extreme noisy/mishit targets or very low near-net contacts are
+    # physically bounded to a different minimum apex.
+    assert len(near_target) >= 0.8 * len(peaks)
+    assert abs(peaks[len(peaks) // 2] - 3.8) <= 0.15
+    # Always well below the legacy ~8 m default CLEAR apex.
+    assert max(peaks) < 6.5, f"CLEAR apex {max(peaks):.2f} m not mid-high"
+    assert min(peaks) > 3.0
+    assert not stats.warnings or all("error" not in w.lower() for w in stats.warnings)
+
+
+def test_smash_height_power_and_windup_scaling() -> None:
+    """中等高度或仓促起手的扣杀威力应低于高点满蓄力扣杀，过低或起手不足时降级为平抽。"""
+    y_net = physics.net_height_at(0.0)
+    # 低于最低有效扣杀高度 -> 降级为 DRIVE
+    too_low = physics.solve_shot_velocity(
+        start_pos=(0.0, y_net + physics.SMASH_MIN_NET_MARGIN - 0.02, 2.5),
+        target_x=1.2,
+        target_z=-4.5,
+        shot_type=ShotType.SMASH,
+        noise_enabled=False,
+    )
+    assert too_low.shot_type == ShotType.DRIVE
+    assert too_low.is_mishit
+
+    # 起手蓄力不足阈值 -> 降级为 DRIVE
+    rushed_fail = physics.solve_shot_velocity(
+        start_pos=(0.0, 2.45, 2.5),
+        target_x=1.2,
+        target_z=-4.5,
+        shot_type=ShotType.SMASH,
+        noise_enabled=False,
+        windup_ratio=physics.SMASH_WINDUP_MIN_RATIO - 0.10,
+    )
+    assert rushed_fail.shot_type == ShotType.DRIVE
+    assert rushed_fail.is_mishit
+
+    # 中等高度扣杀慢于高点满蓄力扣杀；部分起手慢于满起手
+    mid_smash = physics.solve_shot_velocity(
+        start_pos=(0.0, 2.00, 2.5),
+        target_x=1.2,
+        target_z=-4.5,
+        shot_type=ShotType.SMASH,
+        noise_enabled=False,
+        face_angle=-10.0,
+        windup_ratio=1.0,
+    )
+    high_smash = physics.solve_shot_velocity(
+        start_pos=(0.0, 2.55, 2.5),
+        target_x=1.2,
+        target_z=-4.5,
+        shot_type=ShotType.SMASH,
+        noise_enabled=False,
+        face_angle=-10.0,
+        windup_ratio=1.0,
+    )
+    partial_smash = physics.solve_shot_velocity(
+        start_pos=(0.0, 2.55, 2.5),
+        target_x=1.2,
+        target_z=-4.5,
+        shot_type=ShotType.SMASH,
+        noise_enabled=False,
+        face_angle=-10.0,
+        windup_ratio=0.60,
+    )
+    assert mid_smash.shot_type == ShotType.SMASH
+    assert high_smash.shot_type == ShotType.SMASH
+    assert partial_smash.shot_type == ShotType.SMASH
+    assert mid_smash.speed < high_smash.speed
+    assert partial_smash.speed < high_smash.speed
+
+
+def test_engine_smash_has_visible_windup_before_contact() -> None:
+    """真实对局中 SMASH 击球前应先进入 STATE_SWING 起手蓄力，而非 0 帧瞬发。"""
+    from bots.sample_bot import SampleBot
+
+    replay, _ = engine.run_match(
+        SampleBot(),
+        SampleBot(),
+        bot0_class="bots.SampleBot",
+        bot1_class="bots.SampleBot",
+        seed=42,
+        best_of=1,
+        use_thread_timeout=False,
+    )
+    _assert_valid_replay(replay, "smash_windup_verify")
+    frames = replay["frames"]
+    smashes = [
+        ev for ev in replay["events"] if ev["type"] == "hit" and ev["shot_type"] == "SMASH"
+    ]
+    assert smashes, "expected at least one SMASH in SampleBot vs SampleBot"
+
+    windup_observed = 0
+    for ev in smashes:
+        k = ev["frame"]
+        state_idx = 11 if ev["player"] == 0 else 17
+        # 击球前 1-3 帧应已处于 STATE_SWING (2) 起手阶段
+        pre_states = [frames[j][state_idx] for j in range(max(0, k - 3), k)]
+        if 2 in pre_states:
+            windup_observed += 1
+    assert windup_observed >= 0.8 * len(smashes), (
+        f"only {windup_observed}/{len(smashes)} smashes showed pre-contact windup"
+    )
